@@ -1,0 +1,22 @@
+appId: dev.pomelo.harness
+productName: Pomelo
+electronDist: node_modules/electron/dist
+directories:
+  output: release/${version}
+files:
+  - out/main/**/*
+  - out/preload/**/*
+  - out/renderer/**/*
+  - package.json
+  - "!node_modules/zod/src/**/*"
+  - "!node_modules/**/*.map"
+  - "!node_modules/node-pty/{deps,src,third_party,scripts}/**/*"
+  - "!node_modules/node-pty/prebuilds/{win32-*,darwin-x64}/**/*"
+asarUnpack:
+  - node_modules/@vscode/ripgrep-*/bin/**
+  - node_modules/node-pty/prebuilds/**
+npmRebuild: false
+mac:
+  category: public.app-category.developer-tools
+  icon: assets/icon.icns
+  identity: "-"

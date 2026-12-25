@@ -1,0 +1,90 @@
+.project.with-logs {width:clamp(330px,30vw,474px);padding:0 14px}
+.with-logs .tabs {gap:22px}
+.run-log {min-height:0;flex:1;display:flex;flex-direction:column;font-size:12px;color:var(--secondary)}
+.log-empty {padding:17vh 20px 0;gap:7px}
+.log-empty b {color:var(--secondary);font-size:14px;font-weight:500}
+.log-empty svg {color:var(--accent);width:28px;height:28px;margin-bottom:4px}
+.log-pick,.log-pick label,.log-model,.log-state,.log-filters,.log-caption,.log-actions,.log-dialog header {display:flex;align-items:center;gap:7px}
+.log-pick {margin:13px 0 10px}
+.log-pick label {flex:1;position:relative;min-width:0;color:var(--ink)}
+.log-pick label svg {pointer-events:none;position:absolute;right:9px;width:14px;color:var(--muted)}
+.log-pick select {cursor:pointer;appearance:none;width:100%;min-width:0;padding:7px 31px 7px 11px;outline-color:var(--accent);text-overflow:ellipsis;border:1px solid var(--line);border-radius:9px;background:var(--paper);font-size:13px}
+.log-overview {border-radius:12px;padding:12px 13px;border:1px solid var(--line);background:var(--paper);box-shadow:var(--shadow)}
+.log-model {justify-content:space-between;margin-bottom:12px;gap:12px}
+.log-model>span:first-child {font-weight:500;color:var(--ink)}
+.log-state {gap:4px;color:var(--muted);font-size:11px;white-space:nowrap}
+.log-state.success {color:var(--ok)}
+.log-state.active {color:var(--accent)}
+.log-state.error,.log-state.interrupted {color:var(--bad)}
+.log-state svg,.log-nav button svg {height:13px;width:13px}
+.log-state i {width:6px;height:6px;background:currentColor;border-radius:50%}
+.log-stats {display:flex;justify-content:space-between;gap:5px;font-variant-numeric:tabular-nums}
+.log-stats span {display:grid;gap:2px;min-width:0;font-size:11px;color:var(--muted)}
+.log-stats b {font-size:15px;letter-spacing:-.4px;color:var(--ink);font-weight:550;white-space:nowrap}
+.log-filters {gap:4px;margin:13px 0 5px;color:var(--muted)}
+.log-filters button,.log-actions button:not(.icon) {padding:4px 10px}
+.log-filters button:hover,.log-row:hover,.log-nav button:hover,.log-actions button:hover {background:var(--hover)}
+.log-filters button[aria-pressed=true],.log-actions button[aria-pressed=true]:not(.icon) {background:var(--chosen);color:var(--ink);font-weight:500}
+.log-list {overflow:auto;flex:1;min-height:0;margin:0 -6px;padding:0 6px 10px;scrollbar-gutter:stable}
+.log-round {display:flex;gap:10px;align-items:center;font-size:11px;color:var(--muted);margin:12px 2px 6px;font-variant-numeric:tabular-nums}
+.log-round span {height:1px;flex:1;background:var(--line)}
+.log-row {--kind:var(--ok);position:relative;display:flex;gap:10px;width:100%;padding:8px 4px;text-align:left}
+.log-row.kind-http {--kind:light-dark(#4367b2,#94baff)}
+.log-row.kind-tool,.log-row.kind-check {--kind:light-dark(#9260b6,#c69deb)}
+.log-row.kind-approval,.log-row.kind-steer {--kind:var(--accent)}
+.log-row.state-error,.log-row.state-interrupted {--kind:var(--bad)}
+.log-row.state-cancelled {--kind:var(--muted)}
+.log-row:has(+.log-row)::after {content:"";position:absolute;top:calc(50% + 15px);left:17px;height:calc(100% - 29px);width:1px;background:var(--line)}
+.log-icon {display:grid;place-content:center;color:var(--kind);background:color-mix(in srgb,var(--kind) 10%,transparent);width:27px;height:27px;flex:none;border-radius:9px}
+.log-icon svg {width:15px;height:15px}
+.log-row-text {flex:1;min-width:0}
+.log-row-text>span {display:block}
+.log-row-text>span:first-child {display:flex;align-items:center;gap:7px;min-width:0}
+.log-row-text b {font-size:12.5px;color:var(--ink);font-weight:530}
+.log-row.kind-tool b {font:12px Menlo,monospace}
+.log-row-text small {color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;margin-left:auto;white-space:nowrap}
+.log-row-text em {color:var(--kind);font:10px Menlo;white-space:nowrap}
+.log-row-text>span:nth-child(2) {font-size:11px;color:var(--muted);margin:2px 0 5px}
+.log-row>svg {color:var(--muted);width:13px}
+.log-bar {position:relative;width:100%;height:3px;border-radius:3px;background:var(--line)}
+.log-bar i {position:absolute;height:100%;border-radius:inherit;background:var(--kind);min-width:3px;max-width:100%}
+.log-none {padding:38px 0;text-align:center;color:var(--muted)}
+.log-footer {font-size:11px;color:var(--muted);border-top:1px solid var(--line);padding:10px 0 12px;text-align:center}
+
+/* 详情保留相同的轮次顺序，左边选事件，右边只展示这一条的载荷。 */
+.log-dialog {position:fixed;inset:0;margin:auto;width:min(94vw,1240px);height:min(88vh,900px);display:flex;flex-direction:column;z-index:30;overflow:hidden;background:var(--paper);border-radius:16px;box-shadow:var(--pop);outline:none}
+.log-dialog header {height:54px;flex:none;border-bottom:1px solid var(--line);padding:0 18px 0 22px;gap:18px}
+.log-dialog h2 {font-size:15px;font-weight:600;white-space:nowrap}
+.log-dialog header span {font-size:13px;color:var(--muted)}
+.log-inspector {display:flex;flex:1;min-height:0}
+.log-nav {width:clamp(190px,22vw,268px);overflow:auto;flex:none;border-right:1px solid var(--line);background:var(--subtle);padding:14px 11px}
+.log-nav h4 {font-size:11px;color:var(--muted);margin:17px 10px 5px}
+.log-nav button {font-size:12px;justify-content:flex-start;width:100%;padding:8px 10px;gap:9px;color:var(--secondary)}
+.log-nav button[aria-current=true] {background:var(--chosen);color:var(--ink)}
+.log-nav small {margin-left:auto;color:var(--muted);font:10px Menlo}
+.log-payload {display:flex;flex-direction:column;flex:1;min-width:0;padding:19px 22px 22px}
+.log-caption {font-size:11px;color:var(--muted);gap:12px}
+.log-caption b {font-weight:550;font-size:12px;color:var(--secondary)}
+.log-endpoint {user-select:text;max-height:65px;overflow:auto;overflow-wrap:anywhere;font:13px/1.6 Menlo,monospace;margin:8px 0 15px}
+.log-actions {gap:5px;font-size:12px;color:var(--secondary);margin-bottom:10px}
+.log-content {background:var(--subtle);border:1px solid var(--line);border-radius:11px;flex:1;overflow:auto;min-height:0;padding:15px;font-size:13px;user-select:text}
+.log-content pre {font:12.5px/1.65 Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}
+.log-content .json-key {color:light-dark(#31579e,#96bff3)}
+.log-content .json-string {color:light-dark(#256b51,#92d4b7)}
+.log-content .json-literal {color:light-dark(#a04b16,#ffc28b)}
+.log-messages h4 {font-weight:500;color:var(--muted);margin:0 0 10px}
+.log-messages h4:not(:first-child) {margin-top:22px}
+.log-messages details {background:var(--paper);margin-bottom:7px;border:1px solid var(--line);border-radius:9px}
+.log-messages summary {cursor:pointer;font:12px Menlo;color:var(--secondary);display:flex;align-items:center;gap:9px;padding:9px 12px;overflow-wrap:anywhere}
+.log-messages summary svg {width:14px;color:var(--muted)}
+.log-messages details[open] summary {color:var(--accent);border-bottom:1px solid var(--line)}
+.log-messages details[open] summary svg {color:var(--accent)}
+.log-messages summary code {font-size:11px;color:var(--muted)}
+.log-messages pre {padding:13px}
+@media (max-width:1080px) {
+  .project.with-logs {width:310px;padding:0 10px}
+  .log-stats b {font-size:13px}
+  .log-caption {gap:7px;flex-wrap:wrap}
+  .work:has(.with-logs) .shortcuts {gap:4px}
+  .work:has(.with-logs) .shortcuts button {padding:6px;font-size:11px}
+}

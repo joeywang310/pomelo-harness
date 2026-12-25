@@ -1,0 +1,70 @@
+{
+  "name": "pomelo-harness",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "demo": "bun src/demo.ts",
+    "start": "bun src/cli.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "demo:offline": "bun src/offline.ts",
+    "demo:files": "bun src/demo-files.ts",
+    "postinstall": "node scripts/prepare.mjs",
+    "desktop": "electron-vite dev",
+    "build": "electron-vite build",
+    "desktop:preview": "electron-vite preview",
+    "pack:mac": "install-electron && npm run build && electron-builder --config electron-builder.yml --mac dir --arm64",
+    "test:desktop": "npm run build && node scripts/desktop-test.mjs && node scripts/provider-test.mjs && node scripts/log-test.mjs",
+    "test:desktop:live": "npm run build && node scripts/live-desktop.mjs"
+  },
+  "dependencies": {
+    "@vscode/ripgrep": "^1.18.0",
+    "diff": "^10.0.1",
+    "node-pty": "^1.1.0",
+    "picomatch": "^4.0.7",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/bun": "^1.5.0",
+    "@types/node": "^24.19.5",
+    "@types/picomatch": "^4.0.3",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "bun": "^1.5.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "playwright": "^1.66.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "5.9",
+    "vite": "^8.4.6",
+    "@radix-ui/react-dialog": "^1.3.6",
+    "@radix-ui/react-dropdown-menu": "^2.3.1",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "lucide-react": "^1.96.0",
+    "monaco-editor": "^0.58.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "shiki": "^4.8.2",
+    "zustand": "^5.1.1"
+  },
+  "productName": "Pomelo",
+  "description": "Pomelo 本地编程助手",
+  "author": "Pomelo",
+  "main": "out/main/index.js",
+  "overrides": {
+    "dompurify": "3.5.2",
+    "minimatch@9.0.9": "11.0.23",
+    "minimatch@10.2.6": "11.0.23",
+    "tar@7.5.24": "8.2.1",
+    "app-builder-lib": {
+      "semver": "7.8.6"
+    }
+  }
+}

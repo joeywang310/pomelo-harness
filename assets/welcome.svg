@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 215" fill="none">
+  <defs>
+    <radialGradient id="peel" cx=".28" cy=".32" r=".75"><stop stop-color="#ffce64"/><stop offset=".72" stop-color="#ffae37"/><stop offset="1" stop-color="#fa8b26"/></radialGradient>
+    <linearGradient id="cut" x2=".4" y2="1"><stop stop-color="#ff9864"/><stop offset="1" stop-color="#f46a42"/></linearGradient>
+    <pattern id="dots" width="14" height="15" patternUnits="userSpaceOnUse"><g fill="#bd5817"><circle cx="3" cy="1" r="1"/><circle cx="9" cy="10" r=".9"/></g><g fill="#fff6c2"><circle cx="5" cy="7" r="1.2"/><circle cx="12" cy="3" r=".7"/></g></pattern>
+    <path id="fruit" d="M136 186C88 185 55 163 61 123C66 91 92 52 132 50C170 47 206 84 207 126C209 163 183 185 136 186Z"/>
+    <path id="wedge" d="M-3 -10L-12 -42Q-13 -47 -8 -48Q-1 -50 10 -47Q15 -46 13 -41L4 -10Q1 -3 -3 -10Z"/>
+  </defs>
+  <ellipse cx="173" cy="184" rx="126" ry="10" fill="#a58754" opacity=".15"/>
+  <ellipse cx="140" cy="180" rx="72" ry="5" fill="#704815" opacity=".13"/>
+  <path d="M130 53C88 65 61 54 38 22C79 16 109 21 130 53Z" fill="#407658"/>
+  <path d="M54 28Q95 35 130 53M79 26L95 40L72 44" stroke="#90ad67" stroke-width="1.9" stroke-linecap="round"/>
+  <path d="M135 52C144 13 181 4 219 12C196 44 176 55 135 52Z" fill="#709947"/>
+  <path d="M138 51L199 19M184 35L165 37L173 22" stroke="#3d6b44" stroke-width="2" stroke-linecap="round"/>
+  <use href="#fruit" fill="url(#peel)"/><use href="#fruit" fill="url(#dots)" opacity=".32"/>
+  <path d="M133 57Q129 40 120 27" stroke="#615c28" stroke-width="5" stroke-linecap="round"/>
+  <path d="M123 57Q131 60 142 56" stroke="#b2761e" stroke-width="3" stroke-linecap="round"/>
+  <path d="M78 114Q84 94 101 81" stroke="#ffe68c" stroke-width="5" stroke-linecap="round"/>
+  <path d="M60 175Q29 167 25 142Q56 144 60 175Z" fill="#91ac49"/>
+  <path d="M37 152L60 175" stroke="#618142" stroke-width="2"/>
+  <g transform="translate(220,131) rotate(22)">
+    <circle cx="-9" cy="6" r="63" fill="#ee822e"/>
+    <circle r="62" fill="#ffab39"/>
+    <circle r="57" fill="#fff0c5"/>
+    <circle r="52" fill="#fff6dd"/>
+    <g fill="url(#cut)">
+      <use href="#wedge"/><use href="#wedge" transform="rotate(36)"/><use href="#wedge" transform="rotate(72)"/><use href="#wedge" transform="rotate(108)"/><use href="#wedge" transform="rotate(144)"/><use href="#wedge" transform="rotate(180)"/><use href="#wedge" transform="rotate(216)"/><use href="#wedge" transform="rotate(252)"/><use href="#wedge" transform="rotate(288)"/><use href="#wedge" transform="rotate(324)"/>
+    </g>
+    <circle r="47" fill="url(#dots)" opacity=".21"/>
+    <g fill="#ffe2bc"><ellipse cy="-26" rx="1.8" ry="5"/><ellipse cy="-23" rx="1.8" ry="4" transform="rotate(108)"/><ellipse cy="-25" rx="2" ry="5" transform="rotate(216)"/></g>
+  </g>
+  <path d="M280 173Q283 144 322 147Q308 174 280 173Z" fill="#468464"/>
+  <path d="M284 171L309 154" stroke="#92b36b" stroke-width="2"/>
+  <path d="M265 20Q266 35 278 36Q266 37 265 52Q263 37 252 36Q263 35 265 20ZM34 74Q35 84 44 85Q35 86 34 98Q33 86 24 85Q33 84 34 74Z" fill="#ef9b33"/>
+  <circle cx="294" cy="63" r="3.5" fill="#f4c366"/><circle cx="44" cy="112" r="2.5" fill="#efa35d"/>
+</svg>

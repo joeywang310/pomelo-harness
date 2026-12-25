@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="skin" x1="0" y1="0" x2=".35" y2="1"><stop stop-color="#ffae43"/><stop offset="1" stop-color="#f66a30"/></linearGradient>
+    <linearGradient id="pulp" x1=".3" y1=".2" x2=".8" y2="1"><stop stop-color="#ff8851"/><stop offset="1" stop-color="#f25c40"/></linearGradient>
+  </defs>
+  <path d="M64 35Q50 3 15 12q10 31 49 23" fill="#447d4b"/>
+  <path d="M63 34Q76 0 106 5Q101 32 63 34" fill="#76a849"/>
+  <path d="M64 27Q95 26 112 55C136 98 99 123 64 123S-7 99 15 55Q31 26 64 27" fill="url(#skin)"/>
+  <ellipse cx="64" cy="75" rx="45" ry="39" fill="#fff4d9"/>
+  <g fill="url(#pulp)">
+    <path d="M59 45Q44 45 35 55Q32 59 37 61L56 69Q61 71 61 65V49Q61 45 59 45"/>
+    <path d="M69 45Q84 45 93 55Q96 59 91 61L72 69Q67 71 67 65V49Q67 45 69 45"/>
+    <path d="M33 66Q28 64 27 70Q24 80 30 88Q32 92 37 89L53 78Q57 75 51 73Z"/>
+    <path d="M95 66Q100 64 101 70Q104 80 98 88Q96 92 91 89L75 78Q71 75 77 73Z"/>
+    <path d="M55 83Q61 80 61 86V102Q61 107 56 106Q45 105 38 98Q35 96 39 93Z"/>
+    <path d="M73 83Q67 80 67 86V102Q67 107 72 106Q83 105 90 98Q93 96 89 93Z"/>
+  </g>
+</svg>

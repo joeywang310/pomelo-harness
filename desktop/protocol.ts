@@ -1,0 +1,83 @@
+import { z } from "zod"
+import type { Request } from "../src"
+import { permission, settingsCommand, type ProviderCard, type Preset, type Config } from "./providers"
+
+// 跨进程只传普通数据。UI 能引用会话 ID，工作目录由主进程的原生选择框决定。
+const id = z.string().uuid()
+const text = z.string().trim().min(1).max(100_000)
+const path = z.string().min(1).max(4096)
+export const command = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("init"), reload: z.boolean().optional() }),
+  z.strictObject({ type: z.literal("settings"), input: settingsCommand }),
+  z.strictObject({ type: z.literal("open") }),
+  z.strictObject({ type: z.literal("example") }),
+  z.strictObject({ type: z.literal("select"), id }),
+  z.strictObject({ type: z.literal("new"), id }),
+  z.strictObject({ type: z.literal("delete"), id }),
+  z.strictObject({ type: z.literal("rename"), id, text: text.max(100) }),
+  z.strictObject({ type: z.literal("send"), id, text, check: text.max(4096).optional() }),
+  z.strictObject({ type: z.literal("cancel"), id }),
+  z.strictObject({ type: z.literal("reply"), id, token: id, answer: z.union([text, z.boolean()]) }),
+  z.strictObject({ type: z.literal("mode"), id, mode: permission }),
+  z.strictObject({ type: z.literal("model"), id, providerId: text.max(64), model: text.max(200) }),
+  z.strictObject({ type: z.literal("logs"), id, run: id.optional(), entry: z.int().positive().optional() }),
+  z.strictObject({ type: z.literal("inspect"), id, kind: z.enum(["list", "file", "changes", "diff", "staged"]), path }),
+  z.strictObject({ type: z.literal("save"), id, path, base: z.string().max(1_000_000), content: z.string().max(1_000_000) }),
+  z.strictObject({ type: z.literal("terminal"), id, action: z.enum(["start", "input", "resize", "close"]),
+    data: z.string().max(64_000).optional(), cols: z.int().min(2).max(1000).optional(), rows: z.int().min(1).max(500).optional() })
+])
+export type Command = z.infer<typeof command>
+export type Input = Command | { type: "folder"; root: string } | { type: "shutdown" } | { type: "detach" }
+  | { type: "tryManual"; command: Extract<Command, { type: "save" | "terminal" }> }
+  | { type: "checkSettings" } | { type: "configure"; config: Config; activate?: string; initial?: boolean; invalid?: boolean }
+export type Entry =
+  | { type: "user" | "assistant" | "note" | "error"; text: string }
+  | { type: "tool"; name: string; label: string; output: string; state: "active" | "success" | "error"; diff?: string }
+export type Pending = { token: string; request: Request | { action: "ask"; question: string } }
+
+export interface Thread {
+  id: string
+  root: string
+  title: string
+  updated: number
+  mode: Preset["mode"]
+  model: string
+  providerId?: string
+  entries: Entry[]
+  plan: string
+  step: number
+  status: "idle" | "busy" | "waiting"
+  pending?: Pending
+}
+export interface View {
+  chat?: Thread
+  threads: Pick<Thread, "id" | "root" | "title" | "updated" | "status">[]
+  providers: ProviderCard[]
+  defaultId: string
+  activeId: string
+  agent: Preset
+  warning?: string
+}
+// 列表只含时间线摘要，大段 HTTP 和工具参数按会话与记录 ID 单独读取。
+export interface LogItem {
+  id: number
+  run: string
+  step: number
+  kind: "task" | "http" | "tool" | "check" | "approval" | "steer" | "retry" | "result"
+  state: "active" | "success" | "error" | "cancelled" | "interrupted"
+  label: string
+  note: string
+  started: number
+  duration?: number
+  status?: number
+  tokens?: number
+}
+export interface LogList { tasks: LogItem[]; items: LogItem[]; warning?: string }
+export interface LogDetail { input: string; output: string }
+export type Update = { type: "offline" } | { type: "logs"; id: string } | { type: "state"; view: View } | { type: "terminal"; id: string; data: string; exit?: boolean }
+export type Result = { serial: number; error?: string; data?: string } | Update
+export interface Bridge {
+  send(input: Command): Promise<string>
+  watch(fn: (event: Update) => void): () => void
+}
+declare global { interface Window { pomelo: Bridge } }

@@ -1,0 +1,45 @@
+.project {display:flex;flex-direction:column;width:clamp(222px,21vw,350px);flex-shrink:0;border-left:1px solid var(--line);padding:0 9px;background:var(--subtle)}
+.tabs {display:flex;align-items:center;border-bottom:1px solid var(--line);gap:clamp(5px,1vw,16px);height:43px;padding:0 4px;flex:none;color:var(--muted)}
+.tabs button:not(.icon) {height:100%;border-bottom:2px solid transparent;border-radius:0;font-size:13px;padding:1px 3px 0}
+.tabs button[aria-pressed=true] {color:var(--ink);border-bottom-color:var(--brand);font-weight:500}
+.tree {overflow:auto;flex:1;padding:10px 0;color:var(--secondary)}
+.file,.change {display:flex;align-items:center;width:100%;gap:4px;border-radius:6px;padding-right:4px}
+.file:hover,.change:hover {background:var(--hover)}
+.file .icon {width:24px;height:24px;visibility:hidden}
+.file:hover .icon,.file:focus-within .icon {visibility:visible}
+.file .icon svg {width:14px}
+.basename,.change {gap:6px;flex:1;min-width:0;justify-content:flex-start;height:30px;font-size:12.5px}
+.basename svg,.change svg {width:15px;height:15px}
+.basename svg:first-child:not(:only-of-type) {width:11px;margin-right:-2px}
+.basename svg:nth-child(2) {fill:#deb77330;color:#bc9656}
+.file-symbol {margin-left:15px;color:var(--muted)}
+.ext-ts,.ext-tsx,.ext-java {color:#558ec7}
+.ext-js,.ext-json,.ext-mjs {color:#c69c40}
+.ext-css,.ext-svg {color:#9772c7}
+.tree h4 {font-size:12px;color:var(--muted);padding:6px 7px}
+.change {padding:0 7px}
+.change small {color:var(--muted);margin-left:5px}
+.change b {margin-left:auto;font:11px Menlo;color:var(--accent)}
+.blank {display:flex;align-items:center;justify-content:center;gap:12px;text-align:center;flex-direction:column;color:var(--muted);font-size:12px;padding:16vh 5px 0}
+.blank svg {width:24px;height:24px}
+.plan {display:flex;gap:8px;align-items:start;padding:7px;font-size:13px;overflow-wrap:anywhere}
+.plan svg {margin-top:3px;width:15px;height:15px;color:var(--accent)}
+.complete {color:var(--muted)}
+.complete svg {color:var(--ok)}
+.console {height:min(250px,34vh);padding:0 12px 8px;display:flex;flex-direction:column;background:#202423;color:#e4e7e2}
+.console>div:first-child {font-size:12px;height:34px;display:flex;align-items:center;gap:6px}
+.console-area {flex:1;min-height:0;user-select:text}
+.editor-backdrop {display:grid;place-items:center;padding-top:30px}
+.editor {width:93vw;height:88vh;background:var(--paper);padding-bottom:8px;border-radius:14px;overflow:hidden;box-shadow:var(--pop);display:flex;flex-direction:column}
+.editor header {display:flex;align-items:center;gap:10px;height:56px;padding:0 14px 0 20px;border-bottom:1px solid var(--line);font-size:13px;flex:none}
+.editor header button {padding:4px 8px}
+.monaco-box {flex:1;min-height:0;user-select:text;overflow:hidden}
+.editor .patch {user-select:text;overflow:auto;max-height:none;font-size:13px;line-height:1.7}
+@media (max-width:980px) {
+ .sidebar {width:192px}
+ .project {width:214px}
+ .tabs {gap:5px}
+ .chat .shortcuts {gap:5px}
+ .shortcuts svg {display:none}
+ .composer .controls .chip {max-width:145px;overflow:hidden}
+}
