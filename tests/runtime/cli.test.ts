@@ -186,3 +186,25 @@ test("single-task CLI closes the job when stdin has already reached EOF", async 
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test("CLI 上下文命令使用当前窗口设置，超小窗口在发送前中止",async()=>{
+  let sent = 0
+  const server = Bun.serve({
+    hostname:"127.0.0.1",port:0,
+    fetch(){ sent++; return completion("ok") }
+  })
+  try {
+    const result = await cli(server.url.href,["--context-window","7300","--no-auto-prune","--no-auto-compact"],"/context\n/prune\n")
+    expect(result.code).toBe(0)
+    expect(result.out).toContain("7300 Token")
+    expect(result.out).toContain("自动压缩已关闭")
+    expect(result.out).toContain("清理 0 项")
+    const invalid = await cli(server.url.href,["--context-window","200","-p","hi"])
+    expect(invalid.code).toBe(1)
+    expect(invalid.err).toContain("--context-window")
+    const oversized = await cli(server.url.href,["--context-window","1024","--no-auto-compact","-p","大".repeat(2000)])
+    expect(oversized.code).toBe(1)
+    expect(oversized.err).toContain("超过可用输入")
+    expect(sent).toBe(0)
+  } finally { server.stop(true) }
+})

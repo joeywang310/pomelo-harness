@@ -1,0 +1,223 @@
+import { randomUUID } from "node:crypto"
+import type { Message, Model } from "../../providers/model"
+import type { ObserveHttp } from "../../providers/trace"
+import { outputCap, type TaskMeter } from "../budget/meter"
+import type { Price } from "../budget/usage"
+import { reviewPrompt } from "../completion"
+import { analyzeContext } from "../context"
+import { estimate } from "../output/estimate"
+import type { Event } from "../session"
+import { ContextManager, NeedsCompaction, RebuildContext } from "./manager"
+import { ContextOverflow, OutputLimit } from "./overflow"
+import { contextBudget, type ContextBudget } from "./policy"
+import type { Turn } from "./prune"
+import { checkpointSchema, InvalidSummary, isReference, SummarySources, parseSummary, summarize, transcript, type Checkpoint, type Reason, type Seed } from "./summary"
+
+export interface SummaryTarget {
+  model: Model
+  name: string
+  provider: string
+  budget: ContextBudget
+  price?: Price
+}
+
+export interface Invocation {
+  model: Model
+  maxSteps?: number
+  price?: Price
+  emit?: (event: Event) => void
+  observe?: ObserveHttp
+  delta?: (text: string) => void
+  context?: () => ContextBudget
+  summaryTarget?: (config: ContextBudget["summary"]) => SummaryTarget
+  seed?: Seed
+  checkpoint?: (record: Checkpoint) => void
+}
+
+// 只计算主请求一定会保留的文字和实际工具定义，不计可变历史及其他协议开销。
+// 连这些都放不下时，删减旧结果或付费压缩旧对话都无法使本次请求成功。
+function requiredInput(messages: Message[], start: number, payload: object) {
+  const tools = (payload as { tools?: unknown[] }).tools
+  let size = tools?.length ? estimate(JSON.stringify(tools)) : 0
+  for (const [i,m] of messages.entries()) {
+    if (m.role==="system" || m.role==="user" && i>=start && !isReference(m)) size += estimate(m.content)
+  }
+  return size
+}
+
+export class ContextRun {
+  private step = 0
+  private policy: ContextBudget
+  private softFailed = false
+
+  constructor(private memory: ContextManager, private options: Invocation, private meter: TaskMeter,
+    private signal: AbortSignal, private collect?: () => void) {
+    this.policy = options.context?.() ?? contextBudget("")
+  }
+
+  private ensureStep() {
+    this.signal.throwIfAborted()
+    const limit = this.options.maxSteps ?? 12
+    if (this.step >= limit) throw Error("Step budget exhausted: " + limit)
+  }
+
+  private next(review: boolean, summary?: SummaryTarget) {
+    this.ensureStep()
+    this.step++
+    this.options.emit?.({ type:"step", number:this.step, review,
+      summary: summary && { model:summary.name, provider:summary.provider } })
+  }
+
+  private observe(messages: Message[], start: number): ObserveHttp | undefined {
+    const observe = this.options.observe
+    return observe && (event => {
+      if (event.type === "request") {
+        try { event.context = analyzeContext(messages,start,event.toolTokens ?? 0,event.encode) }
+        catch { /* 分析失败仍记录原始请求。 */ }
+      }
+      observe(event)
+    })
+  }
+
+  async compact(reason: Reason, focus = "", active?: Turn, checking = false) {
+    const plan = this.memory.plan(this.policy,reason,active,checking)
+    if (!plan) return
+    const { options, signal } = this
+    const target = options.summaryTarget?.(this.policy.summary) ?? { model:options.model, name:"当前模型", provider:"",
+      budget:this.policy, price:options.price }
+    const started = performance.now()
+    let requests = 0, tokens = 0, cost = 0, estimated = false
+    // 服务已证明本地窗口估值过大时，避免将相同长度的历史再次整包发给同一服务。
+    // 主回答的预留量不能限制摘要的推理与 JSON 输出。分段时另留摘要空间，
+    // 并同时遵守目标模型输入限制、实际窗口和任务剩余额度。
+    const limit = target.budget.summaryOutput ?? outputCap
+    // 小窗口分段若仍按普通模型装满首段，推理可能先耗尽全部输出空间。
+    // 推理模型至多预留窗口的三分之一，其余仍沿用四分之一的策略。
+    const summaryReserve = target.budget.summaryOutput
+      ? Math.min(4096, Math.floor(target.budget.window / 3))
+      : Math.min(2048, Math.floor(target.budget.window / 4))
+    const usable = Math.min(target.budget.inputLimit, target.budget.window - summaryReserve)
+    const maxInput = reason === "overflow" ? Math.min(8192,usable) : usable
+    const sources = new SummarySources(plan.delivered,plan.previous?.summary,plan.removed,focus)
+    const available = (options.maxSteps ?? 12) - this.step - (reason === "manual" ? 0 : 1)
+    const draft = await summarize(transcript(plan.removed,sources),plan.previous?.summary,focus,maxInput,async input => {
+      this.next(false,target)
+      requests++
+      const scope = this.meter.scope(target.price,true,size => {
+        if (size > maxInput) throw Error("压缩请求超过模型可用输入，未发出请求。")
+        // 推理模型会把内部推理计入输出。在短段有余量时允许多于分段预留量的输出。
+        return Math.min(limit,target.budget.window - size)
+      },0,limit)
+      const reply = await target.model(input, signal, this.observe(input,1), {
+        ...scope, record(data) {
+          const usage = scope.record(data)
+          if (usage) {
+            tokens += usage.total
+            cost += usage.costUSD ?? 0
+            estimated ||= usage.estimated
+          }
+          return usage
+        }
+      }, options.delta && (() => {})).catch(error => {
+        if (error instanceof OutputLimit) throw new InvalidSummary("摘要生成已达到输出上限，原始上下文已保留。")
+        throw error
+      })
+      signal.throwIfAborted()
+      if (reply.tool_calls?.length) throw Error("压缩期间禁止调用工具，原始上下文已保留。")
+      return sources.resolve(parseSummary(reply.content))
+    },available,plan.partial)
+    signal.throwIfAborted()
+    const summary = sources.preserve(draft)
+    const after = plan.after(summary)
+    if (after >= plan.before) throw new InvalidSummary("摘要未减少 Token，原始上下文已保留。")
+    const record = checkpointSchema.parse({
+      id:randomUUID(), reason, created:Date.now(), duration:Math.round(performance.now()-started),
+      model:[target.provider,target.name].filter(Boolean).join(" · "), requests, tokens, estimated,
+      costUSD:target.price ? cost : undefined, summary, quotes:plan.quotes, through:plan.through,
+      partial:plan.partial, before:plan.before, after, kept:plan.kept, skippedNext:sources.skipped || undefined
+    })
+    options.checkpoint?.(record)
+    plan.apply(record)
+    options.emit?.({type:"compacted",record})
+    return record
+  }
+
+  async request(turn: Turn, review?: { check: boolean }) {
+    const { policy, signal, options } = this
+    let cleaned = false, recovered = false, attempts = 0, summarized = false
+    while (true) {
+      this.ensureStep()
+      // 摘要可能耗时几秒。重新构建主请求时先接收这段时间到达的插话。
+      if (!review) this.collect?.()
+      const { messages, start } = review ? { start:1, messages:[
+        { role:"system", content:reviewPrompt }, ...turn.messages,
+        { role:"user", content:review.check ? "Acceptance passed or no command configured. Review now." : "Review now." }
+      ] as Message[] } : this.memory.project(turn)
+      let started = false
+      const startStep = () => {
+        if (started) return
+        this.next(!!review)
+        started = true
+      }
+      const meter = this.meter.scope(options.price, !!review, (input,payload) => {
+        const hard = input > policy.inputLimit
+        if (hard && requiredInput(messages,start,payload) > policy.inputLimit) {
+          throw Error("本轮必须保留的输入已超过可用输入 " + policy.inputLimit +
+            " Token。请缩短输入或核对模型窗口，未压缩历史。")
+        }
+        const stage = this.memory.stage(input, policy)
+        if (!cleaned && stage) {
+          cleaned = true
+          const result = this.memory.prune(stage)
+          if (result.count) {
+            options.emit?.({ type:"prune", result })
+            throw new RebuildContext()
+          }
+        }
+        const spare = this.step+1 < (options.maxSteps ?? 12)
+        if (policy.autoCompact && !recovered && spare && ((input >= policy.trigger && !attempts && !this.softFailed) ||
+            (hard && attempts < 3))) throw new NeedsCompaction(input)
+        if (hard) throw Error("上下文预计 " + input + " Token，超过可用输入 " +
+          policy.inputLimit + "。请手动压缩、缩短输入或核对模型窗口。")
+        startStep()
+        return policy.window - input
+      }, summarized ? policy.reserve : 0)
+      try {
+        const reply = await options.model(messages, signal, this.observe(messages,start), meter,
+          review && options.delta ? () => {} : options.delta)
+        signal.throwIfAborted()
+        // 允许离线 Model 不调用传输层，仍然计入步数。
+        startStep()
+        return reply
+      } catch (error) {
+        signal.throwIfAborted()
+        if (error instanceof RebuildContext || error instanceof NeedsCompaction) {
+          // 在 meter.prepare 内退出，适配器尚未发出 HTTP，不消耗调用名额。
+          if (error instanceof RebuildContext) continue
+          attempts++
+          const hard = error.input > policy.inputLimit
+          try {
+            if (await this.compact("auto","",turn,!!review)) {
+              summarized = true
+              continue
+            }
+            if (hard) throw Error("超过可用输入 " + policy.inputLimit + " Token，没有可安全压缩的历史，请缩短输入或核对模型窗口。")
+          } catch (failure) {
+            signal.throwIfAborted()
+            if (hard || !(failure instanceof InvalidSummary)) throw failure
+            this.softFailed = true
+            options.emit?.({type:"notice",text:failure.message+" 本任务不再提前压缩。"})
+          }
+          continue
+        }
+        // 仅明确的输入过长拒绝可恢复，失败后最多重发一次。不会重放工具。
+        if (!(error instanceof ContextOverflow) || recovered || !policy.autoCompact || !policy.recover) throw error
+        startStep()
+        if (this.step+1 >= (options.maxSteps ?? 12)) throw error
+        recovered = true
+        if (!await this.compact("overflow","",turn,!!review)) throw error
+        summarized = true
+      }
+    }
+  }
+}

@@ -18,7 +18,7 @@ const prompt = "修复满 50 元免运费的边界问题"
 const calls = []
 const server = createServer(async (req,res) => {
   let text = ""
-  for await (const chunk of req) text += chunk
+  for await (const chunk of req.setEncoding("utf8")) text += chunk
   const body = JSON.parse(text)
   calls.push(body)
   const last = body.messages.at(-1)
@@ -70,6 +70,7 @@ async function launch() {
   await p.evaluate(() => window.pomelo.send({type:"init"}))
 }
 const click = name => p.getByText(name,{exact:true}).first().click()
+const dashboard = () => p.evaluate(async()=>JSON.parse(await window.pomelo.send({type:"metrics",days:0,page:0})))
 const logs = (extra={}) => p.evaluate(async extra => JSON.parse(await window.pomelo.send({type:"logs",id:window.chat.id,...extra})),extra)
 async function submit(text, done=true) {
   const size = await p.locator(".bubble.user").count()
@@ -159,6 +160,12 @@ try {
   await p.locator(".check-command input").fill("test -f flag")
   await submit("重试")
   assert.ok((await logs()).items.some(i=>i.kind==="retry"))
+  const summary = await dashboard()
+  assert.equal(summary.checked,2)
+  assert.equal(summary.passed,2)
+  assert.equal(summary.firstPassed,1)
+  assert.equal(summary.totals.priced,0)
+  for (const s of [secret,privateText,"private-cookie"]) assert.ok(!JSON.stringify(summary).includes(s))
   await submit("限流")
   assert.equal((await logs()).items[0].status,429)
   await submit("中止",false)
@@ -188,9 +195,15 @@ try {
   assert.equal(await p.getByTitle("工具权限").innerText(),"完全权限")
   // 删除旧会话后，确认 SQLite 不会残留能被后续会话读取的日志记录。
   const old = await p.evaluate(()=>window.chat.id)
+  const before = await dashboard()
+  assert.equal(before.checked,2)
+  assert.equal(before.states.cancelled,1)
+  assert.ok(before.issues.some(([key])=>key==="HTTP 429"))
   await submit("临时任务")
+  assert.equal((await dashboard()).count,before.count+1)
   await p.evaluate(id=>window.pomelo.send({type:"delete",id}),old)
   await assert.rejects(logs({id:old}),/会话不存在/)
+  assert.equal((await dashboard()).count,before.count)
   await app.close()
   app = undefined
   const { DatabaseSync } = await import("node:sqlite")

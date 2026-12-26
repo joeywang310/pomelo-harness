@@ -61,3 +61,48 @@ test("HTTP failures do not leak credentials, request URLs or gateway response bo
     expect(error).not.toContain("private")
   } finally { server.stop(true) }
 })
+
+test("区分模型权限、密钥并发和额度错误，不回显错误正文或自动重试",async()=>{
+  for(const [status,code,hint] of [
+    [403,"free_token_model_not_free","当前免费密钥不支持该模型"],
+    [403,"free_token_model_not_free-private","检查密钥和模型访问权限"],
+    [429,"free_token_model_not_free","检查额度或稍后重试"],
+    [429,"free_token_daily_limit_reached","当前免费密钥已达每日限额。服务建议等待 1 秒后再试。"],
+    [429,"key_concurrency_limit_exceeded","当前密钥的并发请求已达上限"],
+    [429,"insufficient_quota","当前额度不足"],
+    [429,"key_concurrency_limit_exceeded-private","检查额度或稍后重试"],
+    [429,undefined,"检查额度或稍后重试"],
+    [401,"key_concurrency_limit_exceeded","检查密钥和模型访问权限"]
+  ] as const){
+    let sent=0
+    const model=chatModel("https://example.org/private","demo","private-token",new Map(),async()=>{
+      sent++
+      const data=code?JSON.stringify({error:{code,message:"private-key: key_concurrency_limit_exceeded"}}):"private: not JSON"
+      return new Response(data,{status,headers:{"Content-Type":"application/json","Retry-After":"1"}})
+    })
+    const message=await model([],AbortSignal.timeout(1000)).then(()=>"",(e:Error)=>e.message)
+    expect(sent).toBe(1)
+    expect(message).toContain("HTTP "+status)
+    expect(message).toContain(hint)
+    expect(message).not.toMatch(/private|key_concurrency|free_token/)
+  }
+})
+
+test("每日限额只展示可核验的 Retry-After 时长，忽略过期、异常和包含私密内容的值",async()=>{
+  for (const [header,hint] of [
+    ["6211","1 小时 44 分钟"], ["3600","1 小时后"], ["65","2 分钟"],
+    [new Date(Date.now()+30*60*1000).toUTCString(),"30 分钟"],
+    [undefined,"重置后"], ["0","重置后"], ["-5","重置后"], ["9999999999","重置后"],
+    ["Fri, 01 Jan 2010 00:00:00 GMT","重置后"], ["Fri, 01 Xxx 2099 00:00:00 GMT","重置后"],
+    ["6211 private","重置后"]
+  ] as const) {
+    const model=chatModel("https://example.org","demo","private",new Map(),async()=>
+      Response.json({error:{code:"free_token_daily_limit_reached",message:"private"}},{
+        status:429,headers:header?{"Retry-After":header}:{}
+      }))
+    const message=await model([],AbortSignal.timeout(1000)).then(()=>"",(e:Error)=>e.message)
+    expect(message).toContain("每日限额")
+    expect(message).toContain(hint)
+    expect(message).not.toContain("private")
+  }
+})

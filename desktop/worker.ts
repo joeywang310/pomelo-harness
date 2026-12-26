@@ -100,6 +100,12 @@ async function handle(input: Input) {
     publish()
     return library.selected
   }
+  else if (input.type === "contextSettings") library.setContextSettings(input.settings)
+  else if (input.type === "contextWindow") {
+    if (!library.sources.get(input.providerId)?.choices.includes(input.model)) throw Error("模型不可用")
+    library.contexts.setWindow(input.providerId, input.model, input.size)
+  }
+  else if (input.type === "metrics") return JSON.stringify(library.metrics(input))
   else if (input.type === "open" || input.type === "settings" || input.type === "init") throw Error("请通过主进程操作")
   else {
     const chat = library.get(input.id)
@@ -116,7 +122,26 @@ async function handle(input: Input) {
       agents.delete(id)
       terminal(chat, { type: "terminal", action: "close", id })
     }
+    if (input.type === "checkpoints") return JSON.stringify(library.contexts.page(id,input.before))
+    if (input.type === "undoCompact") {
+      if (chat.status !== "idle") throw Error("任务结束后才能撤销压缩")
+      library.contexts.undo(id,input.checkpoint)
+      chat.context = undefined
+      chat.contextNotice = undefined
+      agents.get(id)?.rebuild()
+    }
+    if (input.type === "deleteTurn") {
+      library.deleteTurn(chat,input.turnId)
+      agents.get(id)?.rebuild(input.turnId)
+    }
+    if (input.type === "prune") {
+      if (chat.status !== "idle") throw Error("请等待本轮结束")
+      const result = agents.get(id)?.prune()
+      publish()
+      return result?.count ? "已清理 " + result.count + " 项工具结果，约节省 " + result.saved + " Token" : "暂无可清理的历史工具结果"
+    }
     if (input.type === "rename") {
+      chat.renamed = true
       chat.title = input.text
       library.persist(chat)
     }
@@ -134,16 +159,21 @@ async function handle(input: Input) {
       agents.delete(id)
       library.persist(chat)
     }
-    if (input.type === "send") {
+    if (input.type === "send" || input.type === "compact") {
+      const manual = input.type === "compact"
+      if (manual && (chat.status !== "idle" || !chat.entries.length)) throw Error("需要有已完成的会话才能压缩")
       const source = library.sources.get(chat.providerId ?? library.defaultId)
       if (!source) throw Error("请先选择可用供应商")
-      if (input.check && (chat.mode === "read" || chat.status !== "idle")) {
+      if (input.type === "send" && input.check && (chat.mode === "read" || chat.status !== "idle")) {
         throw Error("请在可写模式下为新任务设置验收")
       }
       let agent = agents.get(id)
-      if (!agent) agents.set(id, agent = new Agent(chat, publish, source, library.agent, new RunLog(library.logs, id), library.search))
+      if (!agent) agents.set(id, agent = new Agent(chat, publish, source, library.agent, new RunLog(library.logs, id, tokens => {
+        chat.context = { tokens, pruned: chat.context?.pruned }
+        publish()
+      }), library, library.search))
       const running = chat.status !== "idle"
-      const task = agent.run(input.text, input.check)
+      const task = input.type === "compact" ? agent.run(input.focus ?? "",undefined,true) : agent.run(input.text,input.check)
       if (running) await task
       else {
         tasks.add(task)

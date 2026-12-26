@@ -76,6 +76,7 @@ test("read_file pages large files, handles long lines and rejects binary", async
   await writeFile(join(cwd, path), "a".repeat(11999) + "🍊" + "tail")
   expect(await call("read_file", { path })).toContain("offset=1 column=12000")
   expect(await call("read_file", { path, column: 12000 })).toBe("🍊tail")
+  await expect(call("read_file", { path, column: 12001 })).rejects.toThrow("Column")
   await expect(call("read_file", { path, column: 30000 })).rejects.toThrow("Column")
   await writeFile(join(cwd, path), Buffer.from([0, 1, 2]))
   await expect(call("read_file", { path })).rejects.toThrow("Binary")

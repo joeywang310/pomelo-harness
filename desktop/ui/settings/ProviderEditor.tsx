@@ -15,6 +15,7 @@ export function ProviderEditor({ initial, back }: Props) {
   const first = presets.find(p => !cards.some(c => c.id === p.id))?.id ?? ""
   const [form, setForm] = useState<Profile>(initial ?? starter(first))
   const [loading, lock] = useState("")
+  const [result, setResult] = useState("")
   const [error, report] = useState("")
   const [available, show] = useState<string[]>([])
   const [confirm, ask] = useState(false)
@@ -29,15 +30,17 @@ export function ProviderEditor({ initial, back }: Props) {
       mark(false)
       show([])
     }
+    setResult("")
     report("")
     ask(false)
     setForm({ ...form, ...patch })
   }
 
-  async function submit(action: "list" | "save" | "remove") {
+  async function submit(action: "list" | "save" | "remove" | "test", index = -1) {
     if (loading) return
     if (action === "remove" && !confirm) { ask(true); return }
-    lock(action)
+    lock(action === "test" ? "test"+index : action)
+    setResult("")
     report("")
     try {
       if (action === "remove") {
@@ -46,12 +49,21 @@ export function ProviderEditor({ initial, back }: Props) {
         return
       }
       const key = secret.current?.value.trim() || ""
-      const connection = { id: id.trim(), name: name.trim(), base: base.trim(), protocol, preset }
+      const connection = { id: id.trim(), name: name.trim(), base: base.trim(), protocol, preset, stream: form.stream !== false }
       connection.base = endpoint(connection)
       if (auth !== "none" && !key && !reuse) throw Error("请输入 API 密钥")
-      if (action === "list") {
+      if (action === "list" || action === "test") {
         // 自定义供应商可以先取清单，稍后再确定显示名称和 ID。
         if (!initial && !preset) { connection.id = "preview"; connection.name = "preview" }
+        if (action === "test") {
+          const model = models[index].trim()
+          if (!model || /\s/.test(model)) throw Error("请填写有效的模型 ID")
+          const ms = await window.pomelo.send({ type: "settings", input: {
+            action, connection, key, model, editing: !!initial, anonymous: auth === "none"
+          } })
+          setResult(model + " 测试成功 · " + ms)
+          return
+        }
         const json = await window.pomelo.send({ type: "settings", input: {
           action, connection, key, editing: !!initial, anonymous: auth === "none"
         } })
@@ -101,8 +113,10 @@ export function ProviderEditor({ initial, back }: Props) {
       </div>}
       {auth !== "none" && <label>API 密钥<input type="password" autoComplete="off" className="field" ref={secret} maxLength={4096}
         placeholder={reuse ? "已设置，留空保持不变" : "输入 API 密钥"}
-        onChange={e => { mark(!!e.target.value.trim()); report(""); show([]) }}/></label>}
+        onChange={e => { setResult(""); mark(!!e.target.value.trim()); report(""); show([]) }}/></label>}
       <div className="key-options">
+        <label><input type="checkbox" checked={form.stream !== false}
+          onChange={e => change({ stream: e.target.checked })}/>流式输出</label>
         {auth !== "none" && <label><input type="checkbox" checked={auth === "saved"}
           onChange={e => change({ auth: e.target.checked ? "saved" : "session" })}/>在本机记住密钥</label>}
         {!preset && <label><input type="checkbox" checked={auth === "none"}
@@ -123,12 +137,17 @@ export function ProviderEditor({ initial, back }: Props) {
       {models.map((model, i) => <div className="model-line" key={i}>
         <input className="field" value={model} placeholder="输入模型 ID" aria-label={"模型 ID " + (i+1)}
           autoFocus={!model} maxLength={200} onChange={e => change({ models: models.with(i, e.target.value) })}/>
+        <button type="button" className="secondary" disabled={!model.trim() || !base.trim() || (!typed && !reuse && auth !== "none")}
+          title="发送一次简短请求，可能产生费用" onClick={() => submit("test", i)}>
+          {loading === "test"+i ? <><LoaderCircle className="spin"/>测试中</> : "测试"}
+        </button>
         <button type="button" className="icon" title="移除模型" onClick={() => change({models: models.filter((_, j) => j !== i)})}><X/></button>
       </div>)}
       <button type="button" className="secondary" disabled={models.length >= 500}
         onClick={() => change({ models: [...models, ""] })}><Plus/>添加模型</button>
     </fieldset>
     <footer>
+      {result && <p role="status">{result}</p>}
       {error && <p role="alert">{error}</p>}
       {confirm && <p>确定删除此提供商和本机密钥？关联会话保留，需另选模型。</p>}
       <div className="actions">

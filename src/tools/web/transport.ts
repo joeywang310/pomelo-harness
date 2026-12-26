@@ -3,6 +3,7 @@ import { request as http } from "node:http"
 import { request as https } from "node:https"
 import { isIP } from "node:net"
 import ipaddr from "ipaddr.js"
+import pkg from "../../../package.json" with { type: "json" }
 
 export interface Page {
   status: number
@@ -65,7 +66,7 @@ export const transport: Transport = async (url, signal, post) => {
       hostname: address, servername: isIP(host(url)) ? undefined : host(url),
       path: url.pathname + url.search, method: post ? "POST" : "GET", agent: false, signal,
       headers: {
-        Host: url.host, "User-Agent": "Pomelo/0.5", "Accept-Encoding": "identity",
+        Host: url.host, "User-Agent": "Pomelo/" + pkg.version, "Accept-Encoding": "identity",
         Accept: post ? "application/json" : "text/html,text/plain,text/markdown,application/json",
         ...(post ? { Authorization: "Bearer " + post.key, "Content-Type": "application/json" } : {})
       }

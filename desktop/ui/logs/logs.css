@@ -88,3 +88,4 @@
   .work:has(.with-logs) .shortcuts {gap:4px}
   .work:has(.with-logs) .shortcuts button {padding:6px;font-size:11px}
 }
+.log-row-text .log-metrics {display:block;overflow:hidden;text-overflow:ellipsis;margin:0 0 6px;color:var(--secondary)}

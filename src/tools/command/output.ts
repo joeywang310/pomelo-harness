@@ -1,3 +1,4 @@
+import { splitsPair } from "../../text"
 import { clip } from "../shared"
 
 /**
@@ -22,7 +23,8 @@ export class RecentText {
     this.size += text.length
     while (this.size > this.capacity) {
       const first = this.chunks[0]
-      const excess = Math.min(first.length, this.size - this.capacity)
+      let excess = Math.min(first.length, this.size - this.capacity)
+      if (splitsPair(first, excess)) excess++
       this.skipped += excess
       this.size -= excess
       if (first.length === excess) this.chunks.shift()
@@ -39,7 +41,13 @@ export class RecentText {
         skip -= chunk.length
         continue
       }
-      result += chunk.slice(skip, skip + limit - result.length)
+      if (splitsPair(chunk, skip)) throw Error("Offset splits a Unicode character. Use next_offset.")
+      const end = skip + limit - result.length
+      // 余量只有一个单元时留给下一页。若本页为空，至少读完首个码点。
+      if (splitsPair(chunk, end)) {
+        return result + chunk.slice(skip, end === skip + 1 && !result ? end + 1 : end - 1)
+      }
+      result += chunk.slice(skip, end)
       if (result.length >= limit) break
       skip = 0
     }
@@ -47,17 +55,18 @@ export class RecentText {
   }
 }
 
-// 前台命令还要保留开头的报错。额外留一个字符用于区分“正好填满”和“已截断”。
+// 前台命令还要保留开头的报错。尾部多留两个单元，确保淘汰整个码点后仍能区分刚好填满与截断。
 export class CommandOutput {
   private head = ""
   private tail: RecentText
 
   constructor(private readonly limit: number) {
-    this.tail = new RecentText(Math.ceil(limit / 2) + 1)
+    this.tail = new RecentText(Math.ceil(limit / 2) + 2)
   }
 
   append(text: string) {
-    const count = Math.max(0, Math.floor(this.limit / 2) - this.head.length)
+    let count = Math.max(0, Math.floor(this.limit / 2) - this.head.length)
+    if (splitsPair(text, count)) count++
     this.head += text.slice(0, count)
     this.tail.append(text.slice(count))
   }

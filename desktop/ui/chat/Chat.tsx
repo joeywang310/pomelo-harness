@@ -4,6 +4,9 @@ import { ArrowUp, Square, AtSign, ShieldCheck, ShieldAlert, ChevronDown, FolderS
   X, LoaderCircle, Terminal, FilePenLine, Eye, ArrowDown, Copy, CircleHelp, ChevronsUpDown, ArrowRight, ListChecks } from "lucide-react"
 import type { Thread, Entry, Pending } from "../../protocol"
 import { set, useUI, send, draft, nameOf, toast, modes, modeKeys } from "../store"
+import { ContextNotice } from "./Checkpoints"
+import { Turn } from "./Turn"
+import { Context } from "./Context"
 import { Activity } from "./Activity"
 import { Markdown, Patch } from "./Markdown"
 import mark from "../../../assets/mark.svg"
@@ -73,7 +76,18 @@ function Composer({ chat }: { chat: Thread }) {
   async function submit() {
     if (sending || !text.trim()) return
     lock(true)
-    const accepted = await send({ type: "send", id, text, check: check?.trim() || undefined })
+    const command = text.trim()
+    if (command === "/context") {
+      draft(id,"")
+      input.current?.closest(".composer")?.querySelector<HTMLButtonElement>(".ctx-trigger")?.click()
+      lock(false)
+      return
+    }
+    const compact = /^\/compact(?:\s|$)/.test(command)
+    const accepted = compact ? await send({ type:"compact", id, focus:command.slice(8).trim() }) :
+      command === "/prune" ? await send({ type: "prune", id }) :
+      await send({ type: "send", id, text, check: check?.trim() || undefined })
+    if (command === "/prune" && accepted) toast(accepted)
     if (accepted !== undefined) {
       setCheck(undefined)
       if (useUI.getState().draft[id] === text) draft(id,"")
@@ -88,7 +102,7 @@ function Composer({ chat }: { chat: Thread }) {
         value={check} onChange={e => setCheck(e.target.value)}/>
       <button className="icon" title="移除验收命令" onClick={() => setCheck(undefined)}><X/></button>
     </label>}
-    <textarea id="prompt" ref={input} value={text} placeholder={busy ? "补充指令，下一轮推理时生效…" : "描述任务，或粘贴文件路径…"}
+    <textarea id="prompt" ref={input} value={text} disabled={chat.compressing==="manual"} placeholder={chat.compressing==="manual" ? "正在压缩上下文…" : busy ? "补充指令，下一轮推理时生效…" : "描述任务，或粘贴文件路径…"}
       rows={2} onChange={e => draft(id,e.target.value)} onKeyDown={e => {
         if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() }
       }}/>
@@ -120,8 +134,9 @@ function Composer({ chat }: { chat: Thread }) {
         </Menu.Content></Menu.Portal>
       </Menu.Root>
       <span className="spacer"/>
+      <Context key={JSON.stringify([source?.id, selected])} chat={chat} model={selected ?? ""} draft={text}/>
       {busy && <button title="停止任务" className="stop" onClick={() => send({ type:"cancel",id })}><Square fill="currentColor"/></button>}
-      {(!busy || text.trim()) && <button title={busy ? "补充指令" : "发送"} className="submit" disabled={sending || !text.trim() || !selected} onClick={submit}><ArrowUp/></button>}
+      {chat.compressing!=="manual" && (!busy || text.trim()) && <button title={busy ? "补充指令" : "发送"} className="submit" disabled={sending || !text.trim() || !selected} onClick={submit}><ArrowUp/></button>}
     </div>
   </div>
 }
@@ -157,12 +172,17 @@ export function Chat({ chat }: { chat: Thread }) {
         <div className="measure">
           {entries.map((item,i) => {
             if (item.type === "tool") return <Tool key={i} item={item}/>
+            if (item.type === "user" && item.turnId) return <Turn key={item.turnId} id={id}
+              turnId={item.turnId} text={item.text} busy={status !== "idle"}/>
             if (item.type !== "assistant") return <div key={i} className={"bubble " + (item.type === "warning" ? "note" : item.type)}>{item.text}</div>
             return <article key={i}><div className="author"><img src={mark}/>Pomelo
               <button title="复制回答" className="icon" onClick={() => navigator.clipboard.writeText(item.text).then(() => toast("已复制"))}><Copy/></button></div>
               <Markdown text={item.text}/></article>
           })}
-          {status === "busy" && <div className="thinking"><i className="dot busy"/>正在处理 · 第 {step || 1} 步</div>}
+          {chat.streaming && <article><div className="author"><img src={mark}/>Pomelo</div>
+            <Markdown text={chat.streaming}/></article>}
+          <ContextNotice/>
+          {status === "busy" && <div className="thinking"><i className="dot busy"/>{chat.compressing ? "正在压缩上下文" : "正在处理"} · 第 {step || 1} 步</div>}
         </div>
       </div>}
     <div className="measure input-area">

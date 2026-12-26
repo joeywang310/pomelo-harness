@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { OutputLimit } from "../runtime/context/overflow"
 import { randomUUID } from "node:crypto"
 import { postModel, type Http, type Model, type Reply, type Tool } from "./model"
 
@@ -24,7 +25,7 @@ export function geminiModel(base: string, model: string, key: string, tools: Map
     return { name, description: tool.description, parametersJsonSchema }
   })
 
-  return async (history, signal, observe, meter) => {
+  return async (history, signal, observe, meter, delta) => {
     const system: { text: string }[] = []
     const contents: { role: "model" | "user"; parts: object[] }[] = []
     const calls = new Map<string, { name: string; id?: string }>()
@@ -52,13 +53,14 @@ export function geminiModel(base: string, model: string, key: string, tools: Map
 
     const headers: Record<string, string> = key ? { "x-goog-api-key": key } : {}
     const data = await postModel(url, headers, {
-      systemInstruction: { parts: system }, contents, tools: meter?.review ? undefined : [{ functionDeclarations: functions }]
-    }, signal, http, observe, meter, "gemini")
+      systemInstruction: { parts: system }, contents, tools: meter?.review || !functions.length ? undefined : [{ functionDeclarations: functions }]
+    }, signal, http, observe, meter, "gemini", delta)
     const parsed = result.safeParse(data)
     if (!parsed.success) throw Error("Gemini 响应格式异常，请检查模型或服务配置。")
     const candidate = parsed.data.candidates[0]
+    if (candidate.finishReason === "MAX_TOKENS") throw new OutputLimit()
     const parts = candidate.content.parts
-    const text = parts.filter(p => !p.thought && p.text).map(p => p.text).join("\n")
+    const text = parts.filter(p => !p.thought && p.text).map(p => p.text).join("")
     const requests = parts.flatMap(p => p.functionCall ? [{
       id: p.functionCall.id || randomUUID(), type: "function" as const,
       function: { name: p.functionCall.name, arguments: JSON.stringify(p.functionCall.args ?? {}) }

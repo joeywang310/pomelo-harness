@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { OutputLimit } from "../runtime/context/overflow"
 import { postModel, type Http, type Message, type Model, type Reply, type Tool } from "./model"
 
 const response = z.object({
@@ -56,13 +57,14 @@ export function anthropicModel(base: string, model: string, auth: Record<string,
   const definitions = Array.from(tools, ([name, tool]) => ({
     name, description: tool.description, input_schema: z.toJSONSchema(tool.input)
   }))
-  return async (history, signal, observe, meter) => {
+  return async (history, signal, observe, meter, delta) => {
     const data = await postModel(url, { ...auth, "anthropic-version": "2023-06-01" }, {
-      model, max_tokens: 4096, ...encode(history, originals), tools: meter?.review ? undefined : definitions
-    }, signal, http, observe, meter, "anthropic")
+      model, max_tokens: 4096, ...encode(history, originals), tools: meter?.review || !definitions.length ? undefined : definitions
+    }, signal, http, observe, meter, "anthropic", delta)
     const parsed = response.safeParse(data)
     if (!parsed.success) throw Error("模型返回格式异常，请检查是否支持 Claude Messages。")
     const { content, stop_reason } = parsed.data
+    if (stop_reason === "max_tokens") throw new OutputLimit()
     // 会话只消费可见文字和工具请求。把结构化 input 序列化，和 OpenAI 的 arguments 对齐。
     const text = content.filter(b => b.type === "text").map(b => b.text).join("\n")
     const calls = content.filter(b => b.type === "tool_use").map(b => ({

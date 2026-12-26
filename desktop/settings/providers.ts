@@ -12,7 +12,7 @@ export const presets = [
 ] as const
 
 export const protocols = {
-  openai: "OpenAI Chat Completions", anthropic: "Anthropic Messages", gemini: "Gemini GenerateContent"
+  openai: "OpenAI Chat Completions", responses: "OpenAI Responses", anthropic: "Anthropic Messages", gemini: "Gemini GenerateContent"
 }
 const providerId = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/)
 const modelId = z.string().trim().min(1).max(200).regex(/^[^\s\x00-\x1f\x7f]+$/)
@@ -32,21 +32,25 @@ export const searchProfile = z.strictObject({
 export const defaultAgent = { mode: "ask", maxSteps: 32 } as const
 
 const connection = z.strictObject({
-  id: providerId, name: z.string().trim().min(1).max(64), protocol: z.enum(["openai", "anthropic", "gemini"]),
-  base: z.string().trim().min(1).max(2048), preset: z.boolean()
+  id: providerId, name: z.string().trim().min(1).max(64), protocol: z.enum(["openai", "responses", "anthropic", "gemini"]),
+  stream: z.boolean().optional(), base: z.string().trim().min(1).max(2048), preset: z.boolean()
 })
 export const profile = connection.extend({
   models: z.array(modelId).min(1).max(500), auth: z.enum(["saved", "session", "none"])
 })
 export type Profile = z.infer<typeof profile>
 export type Preset = z.infer<typeof agentPreset>
-export type ProviderCard = Profile & { ready: boolean; local?: boolean }
-export type PrivateProfile = Profile & { key?: string; keyRef?: string }
+export type ProviderCard = Profile & { ready: boolean; linked?: boolean; local?: boolean }
+export type PrivateProfile = Profile & { linked?: boolean; key?: string; keyRef?: string }
 
 // 任何一次编辑都携带原 ID。新建时不能无意覆盖同名配置，编辑时不能借另一个 ID 读取密钥。
 const credential = { editing: z.boolean(), key: z.string().trim().max(4096).regex(/^[^\r\n\x00]*$/) }
 export const settingsCommand = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("ccList") }),
+  z.strictObject({ action: z.literal("ccTest"), id: providerId, stream: z.boolean() }),
+  z.strictObject({ action: z.literal("ccLink"), ids: z.array(providerId).min(1).max(100), stream: z.boolean() }),
   z.strictObject({ action: z.literal("open") }),
+  z.strictObject({ action: z.literal("test"), connection, model: modelId, anonymous: z.boolean(), ...credential }),
   z.strictObject({ action: z.literal("list"), connection, anonymous: z.boolean(), ...credential }),
   z.strictObject({ action: z.literal("save"), profile, ...credential }),
   z.strictObject({ action: z.literal("remove"), id: providerId }),
@@ -74,6 +78,10 @@ export function endpoint(input: z.infer<typeof connection>) {
   let base = url.href.replace(/\/+$/, "")
   if (input.protocol === "openai") base = base.replace(/\/chat\/completions$/, "")
   if (input.protocol === "anthropic") base = base.replace(/\/messages$/, "")
+  if (input.protocol === "responses") {
+    base = base.replace(/\/responses$/, "")
+    if (base === url.origin) base += "/v1"
+  }
   if (input.preset) {
     const preset = presets.find(p => p.id === input.id)
     if (!preset || preset.base !== base || preset.protocol !== input.protocol) throw Error("预设地址和协议必须使用官方配置")

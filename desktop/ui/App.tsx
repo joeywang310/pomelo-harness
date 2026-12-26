@@ -10,6 +10,7 @@ import "./base.css"
 import "./chat/chat.css"
 import "./project/project.css"
 
+const Metrics = lazy(() => import("./metrics/Metrics"))
 const Editor = lazy(() => import("./project/Editor"))
 const Console = lazy(() => import("./project/Console"))
 
@@ -31,7 +32,7 @@ function Welcome() {
 }
 
 function App() {
-  const { view, theme, side, tab, term, modal, editor, toast, offline } = useUI()
+  const { view, theme, side, tab, term, modal, editor, toast, offline, observing } = useUI()
   const chat = view?.chat
   useEffect(() => {
     // 先订阅，再请求首个快照。切换会话时关闭与旧项目绑定的工作区。
@@ -68,7 +69,7 @@ function App() {
       if (key === "k") set({ modal: "search" })
       if (key === ",") set({ modal: "settings" })
       if (key === "b") set({ side: !side })
-      if (key === "`" && chat && chat.mode !== "read") set({ term: !term })
+      if (key === "`" && chat && chat.mode !== "read") set({ term: !term, observing: false })
     }
     window.addEventListener("keydown", keys)
     return () => window.removeEventListener("keydown", keys)
@@ -79,14 +80,15 @@ function App() {
     <main>
       <header className="titlebar">
         {!side && <button className="icon" title="展开侧栏" onClick={() => set({ side: true })}><PanelLeft/></button>}
-        {chat ? <>
+        {observing ? <strong>观测中心</strong> : chat ? <>
           <span title={chat.root} className="truncate muted">{nameOf(chat.root)}</span><ChevronRight size={14} className="muted"/>
           <strong className="truncate">{chat.title}</strong>
         </> : <strong>工作区</strong>}
         <div className="spacer"/>
-        {chat && <>
+        {observing ? <button onClick={() => set({ observing: false })} className="secondary">
+          {chat?.pending ? "返回处理请求" : "返回工作区"}</button> : chat && <>
           <button className="icon" title="执行日志" aria-pressed={tab === "logs"} onClick={() => set({ tab: tab === "logs" ? undefined : "logs" })}><Activity/></button>
-          <button className="icon" aria-pressed={term} disabled={chat.mode === "read"} title="终端 ⌘ `" onClick={() => set({ term: !term })}><SquareTerminal/></button>
+          <button className="icon" aria-pressed={term} disabled={chat.mode === "read"} title="终端 ⌘ `" onClick={() => set({ term: !term, observing: false })}><SquareTerminal/></button>
           <button className="icon" aria-pressed={!!tab} title="项目面板" onClick={() => set({ tab: tab ? undefined : "files" })}><PanelRight/></button>
         </>}
       </header>
@@ -94,7 +96,8 @@ function App() {
         <button onClick={() => offline ? send({ type: "init" }) : set({ modal: "settings" })}>
           {offline ? "重新连接" : "模型设置"}
         </button></div>}
-      <div className="work">
+      {observing && <Suspense fallback={<div className="welcome muted">正在加载观测中心…</div>}><Metrics/></Suspense>}
+      <div className="work" style={observing ? { display: "none" } : undefined}>
         <div className="center">
           {chat ? <Chat key={chat.id} chat={chat}/> : view ? <Welcome/> : <div className="welcome muted">正在连接本地运行时…</div>}
           {chat && term && <Suspense fallback={null}><Console key={chat.id} id={chat.id}/></Suspense>}

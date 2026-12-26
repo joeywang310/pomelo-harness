@@ -112,3 +112,14 @@ pre.patch {padding:7px 0;max-height:23vh}
 .running-commands>div>span {white-space:nowrap;color:var(--ok)}
 .running-commands button {gap:4px;margin-left:auto;padding:2px 6px;border-radius:6px;white-space:nowrap}
 .running-commands button:hover {color:var(--bad);background:var(--hover)}
+
+.turn-question {display:flex;align-items:center;justify-content:end;gap:7px;margin:24px 0}
+.turn-question:first-child {margin-top:4px}
+.turn-question .user {margin:0;min-width:0}
+.turn-delete {color:var(--muted);opacity:.5}
+.turn-question:hover .turn-delete,.turn-delete:focus-visible {opacity:1}
+.turn-delete:not(:disabled):hover {color:var(--bad)}
+.turn-dialog blockquote {color:var(--secondary);background:var(--subtle);padding:10px 14px;border-radius:10px;overflow-wrap:anywhere;margin-bottom:14px;white-space:pre-wrap;max-height:23vh;overflow:auto}
+.turn-dialog p {line-height:1.75}
+.turn-dialog .actions {justify-content:end;margin-top:20px}
+.turn-dialog .destructive {background:#b84239}

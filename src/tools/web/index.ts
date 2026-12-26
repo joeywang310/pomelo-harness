@@ -1,3 +1,4 @@
+import { splitsPair } from "../../text"
 import { z } from "zod"
 import { authorize, tool, type Policy } from "../shared"
 import type { ToolSet } from "../registry"
@@ -59,7 +60,9 @@ export function webTools(tools: ToolSet, policy: Policy, send: Transport = trans
           cache.set(key, { text, expires: Date.now() + 300_000 })
         }
         if (offset > text.length) throw Error("Offset exceeds " + text.length)
-        const end = Math.min(offset + max_length, text.length)
+        if (splitsPair(text, offset)) throw Error("Offset splits a Unicode character. Use next_offset.")
+        let end = Math.min(offset + max_length, text.length)
+        if (splitsPair(text, end)) end--
         const next = end < text.length ? " next_offset=" + end : ""
         return "[Untrusted web content · " + target.href + " · offset=" + offset + " total=" + text.length + next + "]\n" +
           text.slice(offset, end)

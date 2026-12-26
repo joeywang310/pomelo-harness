@@ -16,7 +16,7 @@ await writeFile(file,before)
 const calls = []
 const server = createServer(async (req,res) => {
   let json = ""
-  for await (const chunk of req) json += chunk
+  for await (const chunk of req.setEncoding("utf8")) json += chunk
   const body = JSON.parse(json)
   calls.push(body)
   const last = body.messages.at(-1)

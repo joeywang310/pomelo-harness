@@ -1,7 +1,7 @@
 // 端到端测试仅使用独立的用户目录、本机 HTTP 服务和测试令牌。绝不修改真实用户配置。
 import { strict as assert } from "node:assert"
 import { createServer } from "node:http"
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { _electron } from "playwright"
@@ -12,7 +12,7 @@ const requests = []
 const secret = "test-credential-42"
 const server = createServer(async (req, res) => {
   let raw = ""
-  for await (const chunk of req) raw += chunk
+  for await (const chunk of req.setEncoding("utf8")) raw += chunk
   const body = raw && JSON.parse(raw)
   const host = req.url.split("/")[1]
   const authorized = req.headers.authorization === "Bearer " + secret
@@ -73,6 +73,8 @@ try {
   await exact("打开配置文件").waitFor()
   await page.waitForFunction(() => document.querySelector(".settings"))
   assert.equal(await app.evaluate(()=>globalThis.openedConfig),config)
+  const localKey = join(home,"credentials.bin")
+  assert.ok(!(await readdir(home)).includes("credentials.bin"))
   for (const host of ["alpha", "beta"]) {
     await click("添加模型提供商")
     await click("自定义模型 API")
@@ -88,9 +90,11 @@ try {
       await click("添加模型")
       await page.getByPlaceholder("输入模型 ID").fill("shared")
     }
+    await click("测试")
+    await page.getByText(/shared 测试成功/).waitFor()
+    assert.deepEqual(requests.at(-1),{ path:"/"+host+"/v1/chat/completions",host,authorized:true,model:"shared" })
     await click("保存并使用")
-    // macOS 第一次初始化密钥服务可能比普通 UI 操作耗时，等待真正的保存结果。
-    await row(host).waitFor({timeout:25_000})
+    await row(host).waitFor()
     await page.getByTitle("关闭提示").click()
     await close()
     await submit(host,host)
@@ -100,7 +104,12 @@ try {
   assert.ok(!saved.includes(secret))
   const keys = (await readdir(home)).filter(file => file.endsWith(".key"))
   assert.equal(keys.length,1)
-  assert.ok(!(await readFile(join(home,keys[0]))).includes(secret))
+  const credential = join(home,keys[0])
+  assert.ok(!(await readFile(credential)).includes(secret))
+  assert.equal((await stat(localKey)).size,32)
+  if (process.platform !== "win32") {
+    for (const file of [localKey,credential]) assert.equal((await stat(file)).mode & 0o777,0o600)
+  }
   await close()
   await page.getByTitle("选择模型").click()
   await page.getByRole("group").filter({hasText:"alpha"}).getByRole("menuitem",{name:"shared"}).click()
@@ -112,6 +121,19 @@ try {
   await submit("重启后的请求","alpha")
   await open()
   assert.ok((await row("beta").innerText()).includes("需要密钥"))
+  // 旧版密文不尝试系统解密，重新保存后再清理旧文件。
+  await writeFile(credential,"v10-legacy-credential")
+  await click("通用设置")
+  await click("重新读取")
+  await exact("已重新读取配置").waitFor()
+  await click("模型")
+  await row("alpha").getByText("需要密钥").waitFor()
+  assert.equal(await readFile(credential,"utf8"),"v10-legacy-credential")
+  await row("alpha").getByText("编辑").click()
+  await page.getByPlaceholder("输入 API 密钥").fill(secret)
+  await click("保存并使用")
+  await row("alpha").waitFor()
+  assert.ok(!(await readdir(home)).includes(keys[0]))
   await row("alpha").getByText("编辑").click()
   const key = page.getByPlaceholder("已设置，留空保持不变")
   assert.equal((await key.inputValue()).length,0)

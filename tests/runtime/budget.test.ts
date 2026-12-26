@@ -144,3 +144,24 @@ test("an accepted extension of a tiny budget leaves room for an actual answer", 
   expect(cap).toBeGreaterThanOrEqual(1023)
   expect(cap).toBeLessThanOrEqual(1024)
 })
+
+test("自动压缩后只剩 153 Token：按明确确认追加，拒绝则不继续，无确认通道维持硬上限",async()=>{
+  const payload={text:"q".repeat(10000)}
+  const spent=6030, reserved=1024
+  const limit=spent+estimate(JSON.stringify(payload))+153
+  for(const units of ["tokens","cost"]) for(const answer of ["yes","no","offline"]) {
+    const prompts:string[]=[]
+    const meter=new TaskMeter(units==="tokens"?{maxTokens:limit}:{maxCostUSD:limit/1e6},
+      {input:1,output:1},answer==="offline"?undefined:async value=>{prompts.push(value);return answer==="yes"})
+    meter.record({usage:{prompt_tokens:4710,completion_tokens:1320,total_tokens:spent}})
+    const main=meter.scope({input:1,output:1},false,()=>20000,1860)
+    if(answer==="no") await expect(main.prepare(payload,signal)).rejects.toThrow("预算不足")
+    else {
+      const cap=await main.prepare(payload,signal)
+      if(answer==="yes") expect(cap).toBeGreaterThanOrEqual(reserved)
+      else expect(cap).toBeCloseTo(153,-1)
+    }
+    expect(prompts.length).toBe(answer==="offline"?0:1)
+    if(prompts.length) expect(prompts[0]).toContain("压缩后需为回答预留 1024 Token")
+  }
+})

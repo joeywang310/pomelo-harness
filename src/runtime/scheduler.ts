@@ -1,6 +1,6 @@
 import type { CommandState, Lane, Tool, ToolCall } from "../providers/model"
 import type { Event } from "./session"
-import { renderOutput } from "./output/render"
+import { renderOutput, estimate } from "./output/render"
 import type { OutputStore } from "./output/store"
 import { ApprovalDenied, captureLimit, clip } from "../tools/shared"
 
@@ -19,6 +19,7 @@ export interface Outcome {
   ok: boolean
   refused?: boolean
   command?: CommandState
+  readIdentity?: string
   output: string
 }
 
@@ -60,32 +61,53 @@ async function parallel(jobs: Job[], run: (job: Job) => Promise<void>, concurren
 }
 
 export async function schedule(calls: ToolCall[], tools: Registry, signal: AbortSignal,
-  emit?: (event: Event) => void, concurrency = 4) {
+  emit?: (event: Event) => void, concurrency = 4, owner?: string) {
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw Error("Invalid concurrency")
   if (calls.length > 128) throw Error("Too many tool calls in a single response (max 128)")
   const allowance = Math.min(4000, Math.floor(12000 / calls.length))
   const results = new Map<ToolCall, Outcome>()
 
-  async function execute({ call, args, tool, error }: Job) {
+  // 同轮调用同时进入队列。排队时间包含并发槽位和独占操作的等待。
+  const queued = performance.now()
+  const positions = new Map(calls.map((call,i) => [call,i+1]))
+  let active = 0
+  const running = new Map<string, number>()
+  async function execute({ call, args, tool, error, lane }: Job) {
     const { id: callId, function: { name } } = call
-    emit?.({ type: "call", name, args, callId })
+    const executed = !!tool && !signal.aborted
+    const group = lane + ":" + name
+    if (executed) {
+      active++
+      running.set(group,(running.get(group) ?? 0)+1)
+    }
+    emit?.({ type: "call", name, args, callId, lane, groupParallel: executed ? running.get(group) : undefined, position: positions.get(call), executed,
+      queueMs: Math.round(performance.now() - queued), parallel: executed ? active : undefined })
     let ok = true
     let refused = false
     let command: CommandState | undefined
+    let readIdentity: string | undefined
     let raw: string
     try {
       signal.throwIfAborted()
       if (!tool) throw error
-      raw = await tool.run(args, signal, state => { command = state })
+      raw = await tool.run(args, signal, state => { command = state }, id => { readIdentity = id })
     } catch (e) {
       ok = false
       refused = e instanceof ApprovalDenied || !tools.has(name)
       raw = String(e)
     }
     // 存储有上限。原始命令还在流入时，进程层就要限制累积量，避免海量日志占满内存。
-    const output = renderOutput(name, clip(raw, captureLimit), allowance, tools.outputs)
-    results.set(call, { callId, name, args, ok, output, refused, command })
-    emit?.({ type: "tool", callId, name, ok, output })
+    const captured = clip(raw, captureLimit)
+    const output = renderOutput(name, captured, allowance, tools.outputs, { owner })
+    results.set(call, { callId, name, args, ok, output, refused, command, readIdentity })
+    if (executed) {
+      active--
+      running.set(group,running.get(group)!-1)
+    }
+    emit?.({ type: "tool", callId, name, ok, output, refused, cancelled: signal.aborted && !ok,
+      rawChars: executed ? raw.length : undefined, truncated: raw !== output,
+      captureClipped: captured !== raw, outputClipped: captured !== output,
+      rawTokens: executed ? estimate(raw) : undefined, sentTokens: estimate(output) })
   }
 
   let batch: Job[] = []

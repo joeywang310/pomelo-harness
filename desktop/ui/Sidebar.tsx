@@ -1,8 +1,9 @@
+import { ContextDialog } from "./chat/Checkpoints"
 import { useState } from "react"
 import * as Dialog from "@radix-ui/react-dialog"
 import * as Menu from "@radix-ui/react-dropdown-menu"
 import { PanelLeft, PenSquare, Search, FolderPlus, ChevronDown, Folder, Settings2, Plus, Ellipsis, X,
-  Trash2, Pencil, Check, MessageSquare } from "lucide-react"
+  ChartNoAxesCombined, Trash2, Pencil, Check, MessageSquare } from "lucide-react"
 import { nameOf, send, set, useUI } from "./store"
 import { Settings } from "./settings/Settings"
 import mark from "../../assets/mark.svg"
@@ -17,6 +18,7 @@ function age(updated: number) {
 
 export function Sidebar() {
   const view = useUI(s => s.view)
+  const observing = useUI(s => s.observing)
   const [fold, collapse] = useState<string[]>([])
   const groups = Map.groupBy(view?.threads ?? [], chat => chat.root)
   const selected = view?.chat
@@ -29,6 +31,7 @@ export function Sidebar() {
     <nav>
       <button onClick={() => newChat(selected?.root, selected?.id)}><PenSquare/>新会话<kbd>⌘ N</kbd></button>
       <button onClick={() => set({ modal: "search" })}><Search/>搜索会话<kbd>⌘ K</kbd></button>
+      <button aria-pressed={!!observing} onClick={() => set({ observing: !observing })}><ChartNoAxesCombined/>观测中心</button>
     </nav>
     <div className="section-label">项目<button title="打开项目 ⌘ O" className="icon" onClick={() => send({ type:"open" })}><FolderPlus/></button></div>
     <div className="history">
@@ -40,7 +43,7 @@ export function Sidebar() {
           </button>
           <button className="icon" title="在此项目新建会话" onClick={() => newChat(root, threads[0].id)}><Plus size={15}/></button>
         </div>
-        {!fold.includes(root) && threads.map(t => <div className={"thread" + (t.id === selected?.id ? " selected" : "")} key={t.id}>
+        {!fold.includes(root) && threads.map(t => <div className={"thread" + (!observing && t.id === selected?.id ? " selected" : "")} key={t.id}>
           <button title={t.title} className="thread-name" onClick={() => send({type:"select",id:t.id})}>
             {t.status !== "idle" && <i className={"dot " + t.status}/>}<span className="truncate">{t.title}</span>
           </button>
@@ -64,6 +67,7 @@ export function Dialogs() {
   const { view, modal, target } = useUI()
   const thread = view?.threads.find(t => t.id === target)
   const [text, change] = useState(modal === "rename" ? thread?.title ?? "" : "")
+  if (modal === "compact" || modal === "checkpoints") return <ContextDialog/>
   if (modal === "settings") return <Settings/>
   const title = { search:"搜索会话", delete:"删除会话？", rename:"重命名会话", files:"选择文件" }[modal!]
   const close = () => set({ modal: undefined })

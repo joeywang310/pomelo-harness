@@ -2,14 +2,17 @@ import { useState } from "react"
 import * as Dialog from "@radix-ui/react-dialog"
 import { Settings2, DatabaseZap, Workflow, Globe, X, Sun, Moon, Monitor, Plus, RefreshCw, ArrowLeft } from "lucide-react"
 import { send, set, toast, useUI } from "../store"
+import { ContextSettings } from "./ContextSettings"
+import { Layers } from "lucide-react"
 import { AgentPreset } from "./AgentPreset"
 import { SearchSettings } from "./SearchSettings"
 import type { ProviderCard } from "../../settings/providers"
+import { CCSwitch } from "./CCSwitch"
 import { ProviderEditor } from "./ProviderEditor"
 import "./settings.css"
 
 const sections = [
-  ["通用设置", Settings2], ["模型", DatabaseZap], ["Agent 预设", Workflow], ["联网工具", Globe]
+  ["通用设置", Settings2], ["模型", DatabaseZap], ["Agent 预设", Workflow], ["上下文管理", Layers], ["联网工具", Globe]
 ] as const
 
 function General() {
@@ -57,7 +60,7 @@ export function Settings() {
             onClick={() => { back(); select(name) }}><Icon/>{name}</button>)}
         </div>
         <section key={page + (editing === undefined ? "list" : "editor")} className="settings-page">
-          {page === "联网工具" ? <SearchSettings search={view.search}/> : page === "通用设置" ? <General/> : page === "Agent 预设" ? <AgentPreset view={view}/> : editing !== undefined ? <>
+          {page === "上下文管理" ? <ContextSettings view={view}/> : page === "联网工具" ? <SearchSettings search={view.search}/> : page === "通用设置" ? <General/> : page === "Agent 预设" ? <AgentPreset view={view}/> : editing !== undefined ? <>
             <button className="back" onClick={back}><ArrowLeft/>模型</button>
             <h2>{editing ? "编辑模型提供商" : "添加模型提供商"}</h2>
             <ProviderEditor initial={editing} back={back}/>
@@ -72,10 +75,13 @@ export function Settings() {
               <span className="spacer"/>
               {p.ready && (p.id !== view.activeId || p.id !== view.defaultId) &&
                 <button className="secondary" onClick={() => send({type:"settings", input: { action: "use", id: p.id }})}>使用</button>}
-              {p.local ? <button className="secondary" onClick={() => send({ type:"init", reload:true })}>重新读取</button> :
+              {p.linked ? <><small>CC Switch</small>
+                <button className="secondary" onClick={() => send({type:"settings",input:{action:"remove",id:p.id}})}>解除关联</button>
+              </> : p.local ? <button className="secondary" onClick={() => send({ type:"init", reload:true })}>重新读取</button> :
                 <button className="secondary" onClick={() => edit(p)}>编辑</button>}
             </div>)}
             <button className="add-provider" onClick={() => edit(null)}><Plus/>添加模型提供商</button>
+            <CCSwitch/>
             {view.providers.length > 1 && <p className="switch-hint">使用后将应用到当前会话和新会话。继续对话会向所选提供商发送最近的问答。</p>}
           </>}
         </section>

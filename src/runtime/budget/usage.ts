@@ -29,14 +29,17 @@ export function usageOf(data: unknown, estimatedInput = 0, estimatedOutput = 0) 
   const body = data as { usageMetadata?: Record<string, unknown>; usage?: Record<string, unknown> } | null
   const g = body?.usageMetadata
   const u = body?.usage
-  const prompt = u?.prompt_tokens_details as { cached_tokens?: number } | undefined
-  const completion = u?.completion_tokens_details as { reasoning_tokens?: number } | undefined
-  const reasoning = integer(g?.thoughtsTokenCount ?? completion?.reasoning_tokens) ?? 0
-  const cacheRead = integer(g?.cachedContentTokenCount ?? u?.cache_read_input_tokens ??
-    prompt?.cached_tokens ?? u?.prompt_cache_hit_tokens) ?? 0
+  const responses = body && "output" in body && Array.isArray(body.output)
+  const prompt = (u?.prompt_tokens_details ?? u?.input_tokens_details) as { cached_tokens?: number } | undefined
+  const completion = (u?.completion_tokens_details ?? u?.output_tokens_details) as { reasoning_tokens?: number } | undefined
+  const reportedReasoning = integer(g?.thoughtsTokenCount ?? completion?.reasoning_tokens)
+  const reasoning = reportedReasoning ?? 0
+  const reportedRead = integer(g?.cachedContentTokenCount ?? u?.cache_read_input_tokens ??
+    prompt?.cached_tokens ?? u?.prompt_cache_hit_tokens)
+  const cacheRead = reportedRead ?? 0
   const cacheWrite = integer(u?.cache_creation_input_tokens) ?? 0
-  const allInput = integer(g?.promptTokenCount ?? u?.prompt_tokens)
-  const uncached = integer(u?.input_tokens) ?? (allInput === undefined ? undefined :
+  const allInput = integer(g?.promptTokenCount ?? u?.prompt_tokens ?? (responses ? u?.input_tokens : undefined))
+  const uncached = (responses ? undefined : integer(u?.input_tokens)) ?? (allInput === undefined ? undefined :
     Math.max(0, allInput - cacheRead - cacheWrite) + (integer(g?.toolUsePromptTokenCount) ?? 0))
   const generated = integer(g?.candidatesTokenCount)
   const out = generated === undefined ? integer(u?.output_tokens ?? u?.completion_tokens) : generated + reasoning
@@ -47,7 +50,11 @@ export function usageOf(data: unknown, estimatedInput = 0, estimatedOutput = 0) 
   const sum = input + output + cacheRead + cacheWrite
   const usage: Usage = { input, output, cacheRead, cacheWrite, reasoning, total: total ?? sum }
   const estimated = uncached === undefined || out === undefined || (total != null && total !== sum)
-  return { usage, estimated, reported: total ?? (estimated ? undefined : sum) }
+  const fields = { cacheRead: reportedRead != null, cacheWrite: integer(u?.cache_creation_input_tokens) != null,
+    reasoning: reportedReasoning != null }
+  const source = total != null ? "reported" as const : estimated ? "estimated" as const : "derived" as const
+  const reportedInput = uncached === undefined ? undefined : uncached + cacheRead + cacheWrite
+  return { usage, estimated, fields, source, reportedInput, reported: total ?? (estimated ? undefined : sum) }
 }
 
 export function costOf(usage: Usage, price: Price) {

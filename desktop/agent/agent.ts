@@ -1,3 +1,7 @@
+import type { Library } from "./library"
+import { reasons } from "../../src/runtime/context/summary"
+import { previousTurns, titleOf } from "./history"
+import { estimate } from "../../src/runtime/output/estimate"
 import { randomUUID } from "node:crypto"
 import { Session, connect, workspace, codingPrompt, shell, type Event, type Request, type Provider, type SearchProvider, clip, captureLimit } from "../../src"
 import type { Preset } from "../settings/providers"
@@ -12,6 +16,7 @@ type Waiting = Request | { action: "ask"; question: string }
  * record 把运行时事件投影成可显示的记录。内存中的模型消息始终留在子进程。
  */
 export class Agent {
+  private flush?: ReturnType<typeof setTimeout>
   private session?: Session
   private answer?: (value: Response) => void
   private stopped = false
@@ -20,12 +25,13 @@ export class Agent {
   private active = new Map<string | undefined, Extract<Entry, { type: "tool" }>>()
   private tools?: Awaited<ReturnType<typeof workspace>>
 
-  constructor(private chat: Thread, private notify: (thread: Thread) => void,
-    private source: Provider, private preset: Preset, private log: RunLog, private search?: SearchProvider) {}
+  constructor(private chat: Thread, private notify: (thread?: Thread) => void,
+    private source: Provider, private preset: Preset, private log: RunLog, private library: Library, private search?: SearchProvider) {}
 
-  async run(text: string, check?: string) {
+  async run(text: string, check?: string, manual = false) {
     const c = this.chat
     if (c.status !== "idle") {
+      if (manual || c.compressing === "manual") throw Error("请等待当前任务结束")
       if (this.stopped || !this.session?.busy || c.pending) throw Error("请等待任务准备完成，或先处理当前请求")
       this.session.steer(text)
       this.log.message("steer", "补充指令", text)
@@ -37,32 +43,28 @@ export class Agent {
     this.stopped = false
     const selected = this.source.choices.includes(c.model) ? c.model : undefined
     const chosen = selected || this.source.choices[0]
-    this.log.start(text, this.source.name, chosen, c.mode, this.preset.maxSteps, check)
+    const turnId = this.log.start(manual ? "手动压缩上下文" : text, this.source.name, chosen, c.mode, this.preset.maxSteps, check)
     this.checkCommand = check
     this.failedChecks = 0
-    if (!c.entries.length && c.title === "新会话") {
-      const first = text.split(/[。！？\n]/, 1)[0].trim() || text
-      const chars = Array.from(first)
-      c.title = chars.length > 32 ? chars.slice(0, 32).join("") + "…" : first
+    if (!manual && !c.entries.length && c.title === "新会话") {
+      c.title = titleOf(text)
     }
     c.status = "busy"
     c.step = 0
     c.stats = undefined
-    c.plan = ""
-    c.updated = Date.now()
-    c.entries.push({ type: "user", text })
+    c.contextNotice = undefined
+    if (manual) c.compressing = "manual"
+    else {
+      c.plan = ""
+      c.updated = Date.now()
+      c.entries.push({ type:"user", text, turnId })
+    }
     this.notify(c)
 
     try {
       if (!this.session) {
         // 重启或切换模型后，用历史中已完成的问答恢复上下文。失败的请求和审批不能重放。
-        const previous: { prompt: string; answer: string }[] = []
-        let prompt = ""
-        for (const entry of c.entries.slice(0, -1)) {
-          if (entry.type === "user") prompt += entry.text + "\n"
-          if (entry.type === "assistant" && prompt) previous.push({ prompt, answer: entry.text })
-          if (entry.type === "assistant" || entry.type === "note" || entry.type === "error") prompt = ""
-        }
+        const previous = previousTurns(manual ? c.entries : c.entries.slice(0,-1))
         const tools = this.tools = await workspace(c.root, c.mode === "read" ? {} : {
           search: this.search, web: c.mode === "full",
           onProcesses: running => { c.running = running; this.notify(c) },
@@ -71,21 +73,42 @@ export class Agent {
         })
         const { model } = await connect(tools, selected, this.source)
         this.session = new Session({
-          model, tools, maxSteps: this.preset.maxSteps, previous: previous.slice(-24),
+          context: () => this.library.contexts.budget(c.providerId ?? "@local", chosen),
+          seed: this.library.contexts.seed(c.id),
+          summaryTarget: target => this.library.summaryTarget(c.providerId ?? "@local",chosen,target),
+          checkpoint: record => this.library.contexts.insert(c.id,record),
+          model, tools, maxSteps: this.preset.maxSteps, previous,
           limits: this.preset.limits, concurrency: this.preset.concurrency, review: this.preset.review,
           price: this.preset.prices?.find(p => p.providerId === c.providerId && p.model === chosen)?.price,
           extend: async (target, signal) => await this.wait({ action: "budget", target }, signal) === true,
+          delta: chunk => {
+            if (this.stopped) return
+            c.streaming = (c.streaming ?? "") + chunk
+            if (!this.flush) this.flush = setTimeout(() => {
+              this.flush = undefined
+              if (c.streaming) this.notify()
+            }, 40)
+          },
           observe: this.log.http, emit: event => this.record(event),
           check: (_, signal) => this.verify(signal)
         }, codingPrompt(c.root, c.mode !== "read"))
       }
       if (this.stopped) throw Error("已停止")
-      await this.session.submit(text)
+      if (manual) {
+        const record = await this.session.compact(text)
+        this.log.finish("success","压缩前 " + record.before + " → 压缩后 " + record.after + " Token")
+      } else await this.session.submit(text, turnId)
+      if (c.context) c.context.reclaimable = this.session.reclaimable.saved
     } catch (e) {
       const message = this.stopped ? "已停止任务，已执行的改动仍保留。" : e instanceof Error ? e.message : String(e)
       this.log.finish(this.stopped ? "cancelled" : "error", message)
-      c.entries.push({ type: this.stopped ? "note" : "error", text: message })
-      this.dispose()
+      if (manual) {
+        c.contextNotice = { text:this.stopped ? "已取消压缩，原始上下文已保留。" : message, error:true }
+      } else {
+        c.entries.push({ type: this.stopped ? "note" : "error", text: message })
+        this.dispose()
+        this.library.contexts.abandon(c.id,turnId)
+      }
     } finally {
       for (const item of this.active.values()) {
         item.state = "error"
@@ -93,6 +116,8 @@ export class Agent {
       }
       this.active.clear()
       c.pending = undefined
+      c.streaming = undefined
+      c.compressing = undefined
       c.status = "idle"
       this.notify(c)
     }
@@ -161,6 +186,26 @@ export class Agent {
     this.answer(answer)
   }
 
+  rebuild(removedId?: string) {
+    this.chat.context = undefined
+    this.chat.contextNotice = undefined
+    if (!this.session) return
+    this.session.restore(previousTurns(this.chat.entries),this.library.contexts.seed(this.chat.id),removedId)
+    this.chat.context = { tokens:this.session.messageTokens, messagesOnly:true, reclaimable:this.session.reclaimable.saved }
+  }
+
+  prune() {
+    if (this.chat.status !== "idle") throw Error("请等待本轮结束")
+    const result = this.session?.prune()
+    if (result?.count && this.chat.context) {
+      const c = this.chat.context
+      c.tokens = Math.max(0, c.tokens - result.saved)
+      c.reclaimable = 0
+      c.pruned = (c.pruned ?? 0) + result.saved
+    }
+    return result
+  }
+
   stop() {
     this.stopped = true
     this.session?.cancel()
@@ -170,6 +215,7 @@ export class Agent {
     this.session?.dispose()
     this.tools = undefined
     this.session = undefined
+    this.chat.context = undefined
   }
 
   async stopProcess(id: string) {
@@ -181,8 +227,18 @@ export class Agent {
   private record(event: Event) {
     this.log.record(event, this.stopped)
     const c = this.chat
+    if (event.type !== "usage") c.streaming = undefined
+    if (event.type === "prune" && c.context) c.context.pruned = (c.context.pruned ?? 0) + event.result.saved
     if (event.type === "usage") c.stats = event.stats
-    if (event.type === "step") c.step = event.number
+    if (event.type === "step") {
+      c.step = event.number
+      if (c.compressing !== "manual") c.compressing = event.summary ? "auto" : undefined
+    }
+    if (event.type === "compacted") {
+      const { reason,before,after } = event.record
+      c.context = { tokens:after, messagesOnly:true }
+      c.contextNotice = { text:reasons[reason] + " · " + before.toLocaleString("en-US") + " → " + after.toLocaleString("en-US") + " Token" }
+    }
     if (event.type === "call") {
       const args = event.args as Record<string, unknown> | null
       // 项目内只显示相对路径，让人一眼看到文件名。外部绝对路径保留完整上下文。
@@ -203,7 +259,10 @@ export class Agent {
       this.active.delete(event.callId)
     }
     if (event.type === "notice") c.entries.push({ type: "warning", text: event.text })
-    if (event.type === "done") c.entries.push({ type: "assistant", text: event.answer })
+    if (event.type === "done") {
+      c.entries.push({ type: "assistant", text: event.answer })
+      if (c.context) c.context.tokens += estimate(JSON.stringify({role:"assistant",content:event.answer}))
+    }
     this.notify(c)
   }
 }

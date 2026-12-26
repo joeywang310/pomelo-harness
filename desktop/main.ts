@@ -95,7 +95,7 @@ app.whenReady().then(() => {
     const input = parsed.data
     if (!worker && input.type === "init") startWorker()
     if (input.type === "settings" || input.type === "init") return settings.handle(input, request)
-    if (settings.busy && (input.type === "send" || input.type === "model")) throw Error("请等待供应商更新完成")
+    if (settings.busy && (input.type === "send" || input.type === "compact" || input.type === "model")) throw Error("请等待供应商更新完成")
     if (input.type === "open") {
       const result = await dialog.showOpenDialog(win, { title: "打开项目", properties: ["openDirectory"] })
       return result.canceled ? "" : request({ type: "folder", root: result.filePaths[0] })

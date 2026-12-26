@@ -1,3 +1,6 @@
+import { prefix } from "../../src/text"
+import { inputSize } from "../../src/runtime/context"
+import { version } from "../../package.json"
 import { randomUUID } from "node:crypto"
 import { deflateRawSync, inflateRawSync } from "node:zlib"
 import type { DatabaseSync } from "node:sqlite"
@@ -7,14 +10,15 @@ import type { Command, LogItem, LogList, LogDetail } from "../protocol"
 
 /** 摘要和正文分列。旧会话无需迁移，重启只修正未完成的记录，绝不重放请求。 */
 export class LogStore {
-  private warning?: string
+  warning?: string
 
   constructor(private db: DatabaseSync, private notify: (id: string) => void) {
     db.exec('CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY AUTOINCREMENT, chat TEXT, run TEXT, ' +
       'kind TEXT, meta TEXT, input BLOB, output BLOB);' +
       'CREATE INDEX IF NOT EXISTS log_runs ON logs(chat,run,id);' +
+      "CREATE INDEX IF NOT EXISTS log_start ON logs(json_extract(meta,'$.started')) WHERE kind='task' AND json_valid(meta);" +
       'CREATE INDEX IF NOT EXISTS log_tasks ON logs(chat,kind,id);' +
-      "UPDATE logs SET meta=json_set(meta,'$.state','interrupted') WHERE json_extract(meta,'$.state')='active'")
+      "UPDATE logs SET meta=json_set(meta,'$.state','interrupted') WHERE json_valid(meta) AND json_extract(meta,'$.state')='active'")
   }
 
   // input 在开始时写一次，output 在收到结果时写一次。界面能看到还在等待中的请求。
@@ -33,7 +37,7 @@ export class LogStore {
       // 记录失败不改变任务执行结果，更不能因此重复执行工具。
       this.warning = "部分日志写入失败，请检查本机存储空间。"
     }
-    this.notify(chat)
+    try { this.notify(chat) } catch { this.warning = "日志通知失败，请刷新。" }
   }
 
   read({ id, run, entry }: Extract<Command, { type: "logs" }>): LogList | LogDetail {
@@ -44,8 +48,8 @@ export class LogStore {
       return { input: decode(row.input), output: decode(row.output) }
     }
     const parse = (row: Record<string, unknown>): LogItem => ({ ...JSON.parse(String(row.meta)), id: Number(row.id) })
-    const tasks = this.db.prepare("SELECT id,meta FROM logs WHERE chat=? AND kind='task' ORDER BY id DESC").all(id).map(parse)
-    const items = this.db.prepare("SELECT id,meta FROM logs WHERE chat=? AND run=? AND kind!='task' ORDER BY id")
+    const tasks = this.db.prepare("SELECT id,meta FROM logs WHERE chat=? AND kind='task' AND json_valid(meta) ORDER BY id DESC").all(id).map(parse)
+    const items = this.db.prepare("SELECT id,meta FROM logs WHERE chat=? AND run=? AND kind!='task' AND json_valid(meta) ORDER BY id")
       .all(id, run ?? tasks[0]?.run ?? "").map(parse)
     return { tasks, items, warning: this.warning }
   }
@@ -62,6 +66,8 @@ type State = LogItem["state"]
 export class RunLog {
   private run = ""
   private step = 0
+  private review = false
+  private summary?: { model:string; provider:string }
   private notice?: string
   private encode = logEncoder()
   private task?: LogItem
@@ -69,40 +75,55 @@ export class RunLog {
   private tools = new Map<string | undefined, LogItem>()
   private stats?: Extract<Event, { type: "usage" }>["stats"]
 
-  constructor(private store: LogStore, private chat: string) {}
+  constructor(private store: LogStore, private chat: string, private onContext?: (size: number) => void) {}
 
-  private begin(kind: LogItem["kind"], label: string, note: string, input: string) {
-    const clean = (s: string) => {
-      const preview = JSON.parse(this.encode(s))
-      return typeof preview === "string" ? preview.slice(0, 320).replace(/\s+/g, " ") : "长内容，点击查看详情"
-    }
-    const item: LogItem = { id: 0, run: this.run, step: this.step, kind, label: clean(label),
-      note: clean(note), started: Date.now(), state: "active" }
+  private clean(s: string) {
+    const preview = JSON.parse(this.encode(s))
+    return typeof preview === "string" ? prefix(preview,320).replace(/\s+/g, " ") : "长内容，点击查看详情"
+  }
+
+  private begin(kind: LogItem["kind"], label: string, note: string, input: string, fields: Partial<LogItem> = {}) {
+    const item: LogItem = { id: 0, run: this.run, step: this.step, kind, label: this.clean(label),
+      note: this.clean(note), started: Date.now(), state: "active", ...fields }
     this.store.save(this.chat, item, input)
     return item
   }
 
   private end(item: LogItem, state: State, output: string) {
     item.state = state
-    item.duration = Math.max(0, Date.now() - item.started)
+    if (item.executed !== false) item.duration = Math.max(0, Date.now() - item.started)
     this.store.save(this.chat, item, output)
   }
 
   start(prompt: string, provider: string, model: string, mode: string, maxSteps: number, check?: string) {
     this.run = randomUUID()
     this.step = 0
+    this.review = false
+    this.summary = undefined
     this.stats = undefined
     this.notice = undefined
-    this.task = this.begin("task", prompt, provider + " · " + model, this.encode({ prompt, provider, model, mode, maxSteps, check }))
+    this.task = this.begin("task", prompt, provider + " · " + model, this.encode({ prompt, provider, model, mode, maxSteps, check }),
+      { provider: this.clean(provider), model: this.clean(model), version, checkConfigured: !!check })
+    return this.run
   }
 
   readonly http: ObserveHttp = event => {
     if (event.type === "request") {
       this.encode = event.encode
-      this.current = this.begin("http", "模型请求", "POST " + event.url, event.input)
+      this.current = this.begin("http", this.summary ? "压缩上下文" : this.review ? "模型复核" : "模型请求",
+        "POST " + event.url, event.input, { review: this.review, context: event.context,
+          ...(this.summary && { compact:true, model:this.clean(this.summary.model), provider:this.clean(this.summary.provider) }) })
+      if (!this.review && !this.summary && event.context) this.onContext?.(inputSize(event.context))
     } else if (this.current) {
+      if (this.current.context && event.reportedInput !== undefined) {
+        this.current.context.reported = event.reportedInput
+        if (!this.review && !this.summary) this.onContext?.(event.reportedInput)
+      }
       this.current.status = event.status
       this.current.tokens = event.tokens
+      this.current.usage = event.usage
+      this.current.headersMs = event.headersMs
+      this.current.requestMs = event.requestMs
       this.end(this.current, event.cancelled ? "cancelled" : event.ok ? "success" : "error", event.output)
       this.current = undefined
     }
@@ -111,26 +132,32 @@ export class RunLog {
   record(event: Event, cancelled = false) {
     if (event.type === "notice") this.notice = event.text
     if (event.type === "usage") this.stats = event.stats
-    if (event.type === "step") this.step = event.number
+    if (event.type === "step") { this.step = event.number; this.review = !!event.review; this.summary = event.summary }
     if (event.type === "call") {
       const { name, callId, args } = event
       const o = args as Record<string, unknown> | null
       const note = String(o?.path ?? o?.command ?? o?.pattern ?? o?.question ?? o?.url ?? o?.query ?? o?.process_id ?? callId ?? "")
       this.tools.set(callId, this.begin(callId ? "tool" : "check", callId ? name : "任务验收", note,
-        this.encode({ callId, name, arguments: args })))
+        this.encode({ callId, name, arguments: args }), { lane: event.lane, queueMs: event.queueMs,
+          parallel: event.parallel, groupParallel: event.groupParallel, executed: event.executed, position: event.position }))
     }
     if (event.type === "tool") {
       const { callId, ok, output } = event
       const item = this.tools.get(callId)
-      if (item) this.end(item, ok ? "success" : cancelled ? "cancelled" : "error", this.encode({ callId, ok, output }))
+      if (item) {
+        Object.assign(item, { rawChars: event.rawChars, sentChars: output.length, rawTokens: event.rawTokens,
+          sentTokens: event.sentTokens, captureClipped: event.captureClipped, outputClipped: event.outputClipped, truncated: event.truncated, refused: event.refused })
+        this.end(item, ok ? "success" : cancelled || event.cancelled ? "cancelled" : "error", this.encode({ callId, ok, output }))
+      }
       this.tools.delete(callId)
     }
-    if (event.type === "retry") this.message("retry", "验收失败，返回模型", event.reason, "error")
+    if (event.type === "retry") this.message("retry", event.source === "review" ? "复核退回" :
+      event.source === "completion" ? "完成度检查退回" : "验收失败，返回模型", event.reason, "error", event.source)
     if (event.type === "done") this.finish("success", event.answer)
   }
 
-  message(kind: "retry" | "steer" | "result", title: string, text: string, state: State = "success") {
-    const item = this.begin(kind, title, text, "")
+  message(kind: "retry" | "steer" | "result", title: string, text: string, state: State = "success", retrySource?: LogItem["retrySource"]) {
+    const item = this.begin(kind, title, text, "", { retrySource })
     this.end(item, state, this.encode({ text }))
   }
 
@@ -140,7 +167,7 @@ export class RunLog {
       ? (request.check ? "验收" : "命令") + " · " + request.command
       : names[request.action] + " · " + request.target.split("/").at(-1)
     const item = this.begin("approval", request.action === "ask" ? "用户答复" : auto ? "自动允许" : "操作审批",
-      note, this.encode(request))
+      note, this.encode(request), { automatic: auto, checkApproval: request.action === "shell" && !!request.check })
     return (answer?: boolean | string) => {
       if (!auto && typeof answer === "boolean") item.label = answer ? "用户批准" : "用户拒绝"
       this.end(item, answer === undefined ? "cancelled" : answer === false ? "error" : "success",

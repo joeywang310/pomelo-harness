@@ -1,10 +1,13 @@
+import { randomUUID } from "node:crypto"
+import { ContextManager, type PreviousTurn } from "./context/manager"
+import { ContextRun, type Invocation } from "./context/run"
+import { messageSize, type Checkpoint, type Seed } from "./context/summary"
+import { toolMessage, type Pruned } from "./context/prune"
 import { schedule, type Registry } from "./scheduler"
-import { Completion, reviewDecision, reviewPrompt } from "./completion"
+import { Completion, reviewDecision } from "./completion"
 import { TaskMeter, type Stats, type Limits, type Extend } from "./budget/meter"
-import type { Price } from "./budget/usage"
 import { renderOutput } from "./output/render"
-import type { Message, Model } from "../providers/model"
-import type { ObserveHttp } from "../providers/trace"
+import type { Lane } from "../providers/model"
 
 /**
  * 建议先读 Session.task。以“读一个文件并解释”为例，通常需要两次模型请求。
@@ -15,45 +18,42 @@ import type { ObserveHttp } from "../providers/trace"
  * 例如 call 表示准备调用工具，只有随后的 tool 事件才知道执行是否成功。
  */
 export type Event =
+  | { type: "prune"; result: Pruned }
   | { type: "usage"; stats: Stats }
-  | { type: "step"; number: number }
-  | { type: "call"; callId?: string; name: string; args: unknown }
-  | { type: "tool"; callId?: string; name: string; ok: boolean; output: string }
+  | { type: "step"; number: number; review?: boolean; summary?: { model: string; provider: string } }
+  | { type: "compacted"; record: Checkpoint }
+  | { type: "call"; callId?: string; name: string; args: unknown; lane?: Lane; queueMs?: number; parallel?: number; groupParallel?: number; position?: number; executed?: boolean }
+  | { type: "tool"; callId?: string; name: string; ok: boolean; output: string; rawChars?: number; truncated?: boolean; refused?: boolean
+      rawTokens?: number; sentTokens?: number; captureClipped?: boolean; outputClipped?: boolean; cancelled?: boolean }
   | { type: "notice"; text: string }
-  | { type: "retry"; reason: string }
+  | { type: "retry"; reason: string; source?: "completion" | "check" | "review" }
   | { type: "done"; answer: string }
 
-interface Options {
-  model: Model
+interface Options extends Invocation {
   tools: Registry
   concurrency?: number
   limits?: Limits
-  price?: Price
   extend?: Extend
   review?: boolean
-  maxSteps?: number
   // 重启后只恢复已完成的对话，工具的中间状态和授权请求不能重放。
-  previous?: { prompt: string; answer: string }[]
+  previous?: PreviousTurn[]
   // 返回 undefined 表示通过，返回字符串则把失败原因交给模型修正，抛错会停止任务。
   check?: (answer: string, signal: AbortSignal) => Promise<string | undefined>
-  emit?: (event: Event) => void
-  observe?: ObserveHttp
 }
 
 export class Session {
-  // 多个任务共享同一份对话历史。第 0 条是系统提示，clear 时保留它。
-  private history: Message[]
+  private memory: ContextManager
   // queue 是“做完再做”的独立任务，steering 是“当前任务还要考虑”的补充要求。
-  private queue: string[] = []
+  private queue: { prompt: string; id: string }[] = []
   private steering: string[] = []
   // 一次连续处理队列共用一个取消信号，模型请求、授权等待和工具执行都能收到它。
   private active?: AbortController
+  private manual = false
 
-  constructor(private options: Options, system: string) {
-    this.history = [{ role: "system", content: system }]
-    for (const turn of options.previous ?? []) {
-      this.history.push({ role: "user", content: turn.prompt }, { role: "assistant", content: turn.answer })
-    }
+  private options: Options
+  constructor({ previous, seed, ...options }: Options, private system: string) {
+    this.options = options
+    this.memory = new ContextManager(system, options.tools.outputs, previous, seed)
     const limit = options.maxSteps ?? 12
     if (!Number.isSafeInteger(limit) || limit < 1) throw Error("Invalid maxSteps")
   }
@@ -63,11 +63,57 @@ export class Session {
 
   clear() {
     if (this.busy) throw Error("Cannot clear an active session")
-    this.history.length = 1
+    this.memory = new ContextManager(this.system,this.options.tools.outputs)
     this.options.tools.dispose?.()
   }
 
+  restore(previous: PreviousTurn[], seed?: Seed, removedId?: string) {
+    if (this.busy) throw Error("请等待当前任务结束")
+    if (removedId) this.memory = this.memory.without(removedId,previous,seed)
+    else {
+      this.options.tools.outputs?.clear()
+      this.memory = new ContextManager(this.system, this.options.tools.outputs, previous, seed)
+    }
+  }
+
+  get messageTokens() { return messageSize(this.memory.project().messages) }
+
+  get compacting() { return this.manual }
+
+  get reclaimable() { return this.memory.prune("manual", true) }
+
+  prune() {
+    if (this.busy) throw Error("请等待当前任务结束再清理")
+    return this.memory.prune("manual")
+  }
+
+  private meter(price = this.options.price) {
+    const { limits, extend, emit } = this.options
+    return new TaskMeter(limits,price,extend,stats=>emit?.({ type:"usage", stats }))
+  }
+
+  async compact(focus = "") {
+    if (this.busy) throw Error("请等待当前任务结束再压缩")
+    const controller = this.active = new AbortController()
+    this.manual = true
+    try {
+      const duration = this.options.limits?.maxDurationMs
+      const signal = duration ? AbortSignal.any([controller.signal, AbortSignal.timeout(duration)]) : controller.signal
+      const policy = this.options.context?.()
+      const target = this.options.summaryTarget?.(policy?.summary)
+      const options = { ...this.options, summaryTarget: target ? () => target : undefined }
+      const run = new ContextRun(this.memory,options,this.meter(target?.price),signal)
+      const result = await run.compact("manual",focus)
+      if (!result) throw Error("可压缩的历史较短，暂时无需压缩。")
+      return result
+    } finally {
+      this.active = undefined
+      this.manual = false
+    }
+  }
+
   steer(text: string) {
+    if (this.manual) throw Error("正在手动压缩，请稍后再发送")
     if (!this.busy) throw Error("No active task")
     this.steering.push(text)
   }
@@ -77,8 +123,9 @@ export class Session {
    * 空闲时，调用方会等到队列处理完。忙碌时，submit 入队后立即返回，
    * 此时 await submit() 只表示任务已排队，界面要通过 done 事件判断完成。
    */
-  async submit(prompt: string) {
-    this.queue.push(prompt)
+  async submit(prompt: string, id: string = randomUUID()) {
+    if (this.manual) throw Error("正在手动压缩，请稍后再发送")
+    this.queue.push({ prompt, id })
     if (this.busy) return
     const controller = this.active = new AbortController()
     try {
@@ -105,46 +152,37 @@ export class Session {
    * 这里是 Agent Loop。每次请求模型消耗一步，一步里可以执行多个工具。
    * 工具返回、用户插话、验收失败都可能触发下一步，三种情况共用同一预算。
    */
-  private async task(prompt: string, signal: AbortSignal) {
-    const { maxSteps = 12, tools, model, check, emit, limits, price, extend, review } = this.options
+  private async task({ prompt, id }: { prompt: string; id: string }, signal: AbortSignal) {
+    const { tools, check, emit, review } = this.options
     const completion = new Completion()
-    const meter = new TaskMeter(limits, price, extend, stats => emit?.({ type: "usage", stats }))
-    const start = this.history.length
-    this.history.push({ role: "user", content: prompt })
-    let step = 0
-
-    // 普通推理与可选复核共享步数和费用。复核只看当前任务，结论不作为新的用户指令保存。
-    const request = async (messages: Message[], checking = false) => {
-      if (step >= maxSteps) throw Error("Step budget exhausted: " + maxSteps)
-      signal.throwIfAborted()
-      step++
-      emit?.({ type: "step", number: step })
-      meter.review = checking
-      const reply = await model(messages, signal, this.options.observe, meter)
-      signal.throwIfAborted()
-      return reply
-    }
-    const retry = (reason: string) => {
-      const message = renderOutput("acceptance", reason, 4000, tools.outputs)
-      emit?.({ type: "retry", reason: message })
-      this.history.push({ role: "user", content: message })
+    const meter = this.meter()
+    const turn = this.memory.begin(prompt, id)
+    const history = turn.messages
+    const run = new ContextRun(this.memory,this.options,meter,signal,()=>{
+      // 主请求边界接收插话，禁止将用户消息插入工具调用与结果之间。
+      for (const content of this.steering.splice(0)) {
+        history.push({ role:"user", content })
+        turn.prompts?.push(content)
+      }
+    })
+    const retry = (reason: string, source: "completion" | "check" | "review" = "completion") => {
+      const message = renderOutput("acceptance", reason, 4000, tools.outputs, { owner:id })
+      emit?.({ type: "retry", reason: message, source })
+      history.push({ role: "user", content: message })
     }
 
     while (true) {
-      // 插话只放在完整轮次之间，不插入工具调用和结果之间。
-      for (const content of this.steering.splice(0)) this.history.push({ role: "user", content })
       const warning = meter.warning()
-      if (warning) this.history.push({ role: "user", content: "[Runtime] " + warning })
-      const reply = await request([...this.history])
+      if (warning) history.push({ role: "user", content: "[Runtime] " + warning })
+      const reply = await run.request(turn)
       const calls = reply.tool_calls
       if (calls?.length) {
         if (calls.length > 128) throw Error("单轮工具调用超过 128 次，未执行。")
         await meter.tools(calls.length, signal)
-        this.history.push(reply)
-        const results = await schedule(calls, tools, signal, emit, this.options.concurrency)
+        history.push(reply)
+        const results = await schedule(calls, tools, signal, emit, this.options.concurrency, id)
         for (const result of results) {
-          const { callId, ok, output } = result
-          this.history.push({ role: "tool", tool_call_id: callId, content: JSON.stringify({ ok, output }) })
+          history.push(toolMessage(result))
           completion.observe(result)
         }
         signal.throwIfAborted()
@@ -152,7 +190,7 @@ export class Session {
       }
 
       // 候选回答不会提前显示。先做本地检查，再跑用户指定的命令，最后才消耗额外的复核请求。
-      this.history.push(reply)
+      history.push(reply)
       if (this.steering.length) continue
       const answer = reply.content ?? ""
       const missing = completion.inspect()
@@ -164,22 +202,19 @@ export class Session {
       signal.throwIfAborted()
       if (this.steering.length) continue
       if (reason !== undefined) {
-        retry("Acceptance check failed: " + reason)
+        retry("Acceptance check failed: " + reason, "check")
         continue
       }
 
       if (review && completion.complex) {
-        const assessment = await request([
-          { role: "system", content: reviewPrompt }, ...this.history.slice(start),
-          { role: "user", content: check ? "Acceptance passed or no command configured. Review now." : "Review now." }
-        ], true)
+        const assessment = await run.request(turn,{ check:!!check })
         if (this.steering.length) continue
         if (assessment.tool_calls?.length) throw Error("复核期间禁止调用工具。")
         const result = reviewDecision(assessment.content ?? "")
         if (result.status === "blocked") throw Error("任务受阻：" + result.reason)
         if (result.status === "needs_user" && !tools.has("ask_user")) throw Error("需要用户确认：" + result.reason)
         if (result.status !== "completed") {
-          retry(completion.retry((result.status === "needs_user" ? "Use ask_user: " : "") + result.reason))
+          retry(completion.retry((result.status === "needs_user" ? "Use ask_user: " : "") + result.reason), "review")
           continue
         }
       }

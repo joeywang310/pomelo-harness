@@ -1,3 +1,4 @@
+import { eventInfo, time } from "../metrics/format"
 import { Fragment, useEffect, useRef, useState } from "react"
 import { Activity, ArrowDownLeft, ArrowUpRight, ChevronDown, ChevronRight, CircleStop, ClipboardCheck,
   CheckCircle2, CircleAlert, Globe, Maximize2, RotateCcw, ShieldCheck, Wrench, LoaderCircle } from "lucide-react"
@@ -8,15 +9,9 @@ import "./logs.css"
 
 const icons = { task: ArrowUpRight, http: Globe, tool: Wrench, check: ClipboardCheck, approval: ShieldCheck,
   steer: ArrowUpRight, retry: RotateCcw, result: ArrowDownLeft }
-const states = { active: "执行中", success: "已完成", error: "失败", cancelled: "已停止", interrupted: "已中断" }
+export const states = { active: "执行中", success: "已完成", error: "失败", cancelled: "已停止", interrupted: "已中断" }
 const filters = ["全部", "HTTP", "工具", "异常"]
-function time(ms: number) {
-  if (ms < 1000) return Math.max(0, ms) + " ms"
-  if (ms < 60_000) return (ms/1000).toFixed(1) + " s"
-  return Math.floor(ms/60_000) + "分" + Math.floor(ms/1000%60) + "秒"
-}
-
-function Timeline({ task, items, open, now }: {
+export function Timeline({ task, items, open, now }: {
   task: LogItem; items: LogItem[]; open: (id: number) => void; now: number
 }) {
   const [filter, select] = useState(0)
@@ -40,6 +35,7 @@ function Timeline({ task, items, open, now }: {
       {rows.map((item, i) => {
         const active = item.state === "active"
         const failed = item.state === "error"
+        const info = eventInfo(item)
         const Icon = active ? LoaderCircle : failed ? CircleAlert :
           item.state === "cancelled" || item.state === "interrupted" ? CircleStop : icons[item.kind]
         const ms = item.duration ?? (active ? Math.max(0, now - item.started) : 0)
@@ -50,14 +46,15 @@ function Timeline({ task, items, open, now }: {
           {rows[i-1]?.step !== item.step && <h4 className="log-round">
             {item.step ? "第 " + item.step + " 轮" : "准备任务"}<span/>+{time(offset)}</h4>}
           <button className={"log-row kind-" + item.kind + " state-" + item.state} onClick={() => open(item.id)}
-            title={states[item.state] + " · " + new Date(item.started).toLocaleTimeString() + "\n" + item.note}>
+            title={states[item.state] + " · " + new Date(item.started).toLocaleTimeString() + "\n" + item.note + "\n" + info}>
             <span className="log-icon"><Icon className={active ? "spin" : ""}/></span>
             <span className="log-row-text">
               <span><b className="truncate">{item.label}</b>
                 {item.status && <em>HTTP {item.status}</em>}
-                <small>{active ? "执行中" : item.state === "interrupted" ? "已中断" : time(ms)}</small>
+                <small>{item.executed === false ? "未启动" : active ? "执行中" : item.state === "interrupted" ? "已中断" : time(ms)}</small>
               </span>
               <span className="truncate">{item.note || states[item.state]}</span>
+              {info && <small className="log-metrics">{info}</small>}
               <span className="log-bar"><i style={{left:100*offset/span+"%",width:100*ms/span+"%"}}/></span>
             </span>
             <ChevronRight/>
@@ -69,10 +66,9 @@ function Timeline({ task, items, open, now }: {
   </>
 }
 
-export function Logs({ id }: { id: string }) {
-  const [run, pick] = useState<string>()
+export function useLogs(id: string, run?: string, entry?: number) {
   const [data, update] = useState<LogList>()
-  const [selected, open] = useState<number>()
+  const [selected, open] = useState<number | undefined>(entry)
   const [now, tick] = useState(Date.now)
   const task = run ? data?.tasks.find(t => t.run === run) : data?.tasks[0]
   useEffect(() => {
@@ -82,7 +78,10 @@ export function Logs({ id }: { id: string }) {
       timer = undefined
       const n = ++seq
       const result = await send({ type: "logs", id, run })
-      if (live && n === seq && result) { update(JSON.parse(result)); tick(Date.now()) }
+      if (live && n === seq) {
+        update(result ? JSON.parse(result) : { tasks:[], items:[], warning:"日志读取失败" })
+        tick(Date.now())
+      }
     }
     const stop = window.pomelo.watch(e => {
       if (e.type === "logs" && e.id === id && !timer) timer = setTimeout(load, 45)
@@ -95,6 +94,12 @@ export function Logs({ id }: { id: string }) {
     const t = setInterval(() => tick(Date.now()), 500)
     return () => clearInterval(t)
   }, [task?.state])
+  return { task, data, now, selected, open }
+}
+
+export function Logs({ id }: { id: string }) {
+  const [run, pick] = useState<string>()
+  const { task, data, now, selected, open } = useLogs(id,run)
   if (!data || !task) return <div className="blank log-empty"><Activity/>
     <b>{data ? "暂无执行日志" : "正在读取日志…"}</b>
     {data && <span>{data.warning || "发送任务后，在这里逐轮查看模型请求、工具调用和验收结果。"}</span>}
@@ -102,7 +107,7 @@ export function Logs({ id }: { id: string }) {
   const { tasks } = data
   const items = data.items.filter(item => item.run === task.run)
   const requests = items.filter(i => i.kind === "http")
-  const counts = requests.flatMap(i => i.tokens == null ? [] : [i.tokens])
+  const counts = requests.flatMap(i => i.usage?.total ?? i.tokens ?? [])
   const rows = [task,...items]
   const current = rows.find(i => i.id === selected)
   return <section className="run-log">
@@ -121,7 +126,7 @@ export function Logs({ id }: { id: string }) {
         <span><b>{requests.length}</b>模型请求</span>
         <span><b>{items.filter(i => i.kind === "tool").length}</b>工具调用</span>
         <span><b>{task.state === "interrupted" ? "—" : time(task.duration ?? now - task.started)}</b>总耗时</span>
-        <span title="模型返回的总用量，未上报的轮次不计入"><b>{counts.length ?
+        <span title="含预算计量器估算，缺失的轮次不计入"><b>{requests.some(i => i.usage?.source === "estimated") && "≈"}{counts.length ?
           counts.reduce((a,b) => a+b,0).toLocaleString() + (counts.length < requests.length ? "+" : "") : "—"}</b>Tokens</span>
       </div>
     </div>

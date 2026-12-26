@@ -1,27 +1,30 @@
-import { net, safeStorage, shell } from "electron"
+import { ccProfiles, ccSource } from "./cc"
+import { net, shell } from "electron"
 import { existsSync } from "node:fs"
 import { readFile, writeFile, rename, unlink } from "node:fs/promises"
-import { randomUUID } from "node:crypto"
+import { randomBytes, randomUUID, subtle } from "node:crypto"
 import { join } from "node:path"
 import { z } from "zod"
-import { listModels } from "../../src/providers/catalog"
+import { customProvider, listModels } from "../../src/providers/catalog"
 import { defaultAgent, agentPreset, endpoint, profile, searchProfile, type Config, type PrivateProfile } from "./providers"
 import type { Input } from "../protocol"
 
 const schema = z.strictObject({
   search: searchProfile.optional(),
-  profiles: z.array(profile.extend({ keyRef: z.string().uuid().optional() })),
+  profiles: z.array(profile.extend({ linked: z.boolean().optional(), keyRef: z.string().uuid().optional() })),
   defaultId: z.string(), agent: agentPreset
 })
 type Operation = Extract<Input, { type: "init" | "settings" }>
 type Request = (input: Input) => Promise<string>
 
-// 密钥和目标地址一起加密，手动修改 providers.json 的地址也不能把原密钥转发给其他服务。
+// 将目标作为 AES-GCM 附加认证数据，单改 providers.json 的地址不能转发原密钥。
 function binding(p: Pick<PrivateProfile, "id" | "protocol" | "base">) {
   return JSON.stringify([p.id, p.protocol, p.base])
 }
 
 const searchBinding = "Tavily · https://api.tavily.com/search"
+const keyHeader = Buffer.from("pomelo-v1:")
+const ivLength = 12
 
 export class Settings {
   private config: Config = { profiles: [], defaultId: "@local", agent: defaultAgent }
@@ -32,17 +35,33 @@ export class Settings {
 
   constructor(private home: string) { this.file = join(home, "providers.json") }
 
+  // 仅在用户选择记住密钥时创建。能读取整个用户数据目录的进程也能解密。
+  private async localKey(usage: "encrypt" | "decrypt") {
+    const path = join(this.home, "credentials.bin")
+    if (usage === "encrypt" && !existsSync(path)) {
+      await writeFile(path, randomBytes(32), { flag: "wx", mode: 0o600 })
+    }
+    return subtle.importKey("raw", await readFile(path), "AES-GCM", false, [usage])
+  }
+
   private async decrypt(ref: string, expected: string) {
     try {
-      const encrypted = await readFile(join(this.home, ref + ".key"))
-      const data = JSON.parse((await safeStorage.decryptStringAsync(encrypted)).result)
-      if (data.binding === expected && typeof data.key === "string") return data.key as string
-    } catch { /* 钥匙串不可用时只标记此项待配置，其他服务仍可使用。 */ }
+      const bytes = await readFile(join(this.home, ref + ".key"))
+      // 旧格式需要系统授权，保留配置并等待用户重新输入。
+      if (!bytes.subarray(0, keyHeader.length).equals(keyHeader)) return
+      const end = keyHeader.length + ivLength
+      const iv = bytes.subarray(keyHeader.length, end)
+      const plain = await subtle.decrypt({ name: "AES-GCM", iv, additionalData: Buffer.from(expected) },
+        await this.localKey("decrypt"), bytes.subarray(end))
+      return Buffer.from(plain).toString("utf8")
+    } catch { /* 文件缺失、损坏或目标不匹配时只标记此项待配置。 */ }
   }
 
   private async encrypt(binding: string, key: string) {
-    if (!await safeStorage.isAsyncEncryptionAvailable()) throw Error("系统加密不可用，请取消勾选记住密钥")
-    const bytes = await safeStorage.encryptStringAsync(JSON.stringify({ binding, key }))
+    const iv = randomBytes(ivLength)
+    const encrypted = await subtle.encrypt({ name: "AES-GCM", iv, additionalData: Buffer.from(binding) },
+      await this.localKey("encrypt"), Buffer.from(key))
+    const bytes = Buffer.concat([keyHeader, iv, Buffer.from(encrypted)])
     const ref = randomUUID()
     await writeFile(join(this.home, ref + ".key"), bytes, { flag: "wx", mode: 0o600 })
     return ref
@@ -60,6 +79,10 @@ export class Settings {
       if (ids.has(p.id)) throw Error("供应商 ID 重复")
       ids.add(p.id)
       p.base = endpoint(p)
+      if (p.linked) {
+        try { Object.assign(p, ccSource(p.id).card) } catch { /* 保留失效关联供用户删除 */ }
+        continue
+      }
       if (p.auth === "session") {
         p.key = this.config.profiles.find(old => old.auth === "session" && binding(old) === binding(p))?.key
       }
@@ -97,12 +120,20 @@ export class Settings {
       if (await shell.openPath(this.file)) throw Error("无法打开 " + this.file)
       return ""
     }
-    if (input?.action === "list") {
+    if (input?.action === "ccList") return JSON.stringify(ccProfiles().map(item => item.card))
+    if (input?.action === "ccTest") {
+      const { card, key, bearer } = ccSource(input.id)
+      return testModel({ ...card, key, bearer, stream: input.stream }, card.models[0])
+    }
+    if (input?.action === "list" || input?.action === "test") {
       const base = endpoint(input.connection)
       const previous = this.config.profiles.find(p => p.id === input.connection.id)
       const reuse = input.editing && previous && binding(previous) === binding({ ...input.connection, base })
       const key = input.anonymous ? "" : input.key || (reuse && previous?.key)
       if (!key && !input.anonymous) throw Error("请先输入 API 密钥")
+      if (input.action === "test") {
+        return testModel({ ...input.connection, base, models: [input.model], key: key || "" }, input.model)
+      }
       return JSON.stringify(await listModels({ ...input.connection, base }, key || "", net.fetch.bind(net)))
     }
 
@@ -127,6 +158,16 @@ export class Settings {
       await request({ type: "checkSettings" })
       const next = structuredClone(this.config)
       let activate: string | undefined
+      if (input.action === "ccLink") {
+        for (const id of new Set(input.ids)) {
+          const { card } = ccSource(id)
+          const old = next.profiles.find(p => p.id === id)
+          if (old && !old.linked) throw Error("供应商 ID 冲突")
+          const linked = { ...card, linked: true, stream: input.stream }
+          if (old) Object.assign(old, linked)
+          else next.profiles.push(linked)
+        }
+      }
       if (input.action === "search") {
         const { auth, key } = input
         if (auth !== "off" && !key) throw Error("请输入 Tavily API 密钥")
@@ -136,7 +177,8 @@ export class Settings {
       if (input.action === "agent") next.agent = input.agent
       if (input.action === "use") {
         const p = next.profiles.find(item => item.id === input.id)
-        if (input.id !== "@local" && (!p || (!p.key && p.auth !== "none"))) throw Error("请先配置供应商密钥")
+        if (input.id !== "@local" && (!p || (!p.linked && !p.key && p.auth !== "none"))) throw Error("请先配置供应商密钥")
+        if (p?.linked) ccSource(p.id)
         activate = next.defaultId = input.id
       }
       if (input.action === "remove") {
@@ -146,6 +188,7 @@ export class Settings {
       if (input.action === "save") {
         const p: PrivateProfile = { ...input.profile, base: endpoint(input.profile) }
         const old = next.profiles.find(item => item.id === p.id)
+        if (old?.linked) throw Error("请在 CC Switch 中编辑关联配置")
         if (input.editing !== !!old) throw Error(old ? "Provider ID 已存在，请更换" : "供应商已被删除")
         if (new Set(p.models).size !== p.models.length) throw Error("请删除重复的模型 ID")
         if (p.auth !== "none") {
@@ -183,5 +226,27 @@ export class Settings {
       if (created) await unlink(join(this.home, created + ".key")).catch(() => {})
       this.busy = false
     }
+  }
+}
+
+
+async function testModel(config: Parameters<typeof customProvider>[0], id: string) {
+  let sse = false
+  const source = customProvider(config, async (url, init) => {
+    const response = await net.fetch(url, init)
+    sse = !!response.headers.get("content-type")?.includes("text/event-stream")
+    return response
+  })
+  const model = source.create(id, new Map())
+  const signal = AbortSignal.timeout(30_000)
+  const start = performance.now()
+  try {
+    const reply = await model([{ role: "user", content: "Reply only OK." }], signal, undefined, undefined, config.stream === false ? undefined : () => {})
+    if (!reply.content?.trim() || reply.tool_calls?.length) throw Error("模型未返回有效文本")
+    return (sse ? "流式" : "普通") + " · " + Math.round(performance.now() - start) + " ms"
+  } catch (error) {
+    if (signal.aborted) throw Error("测试超过 30 秒，请检查网络或稍后重试")
+    if (error instanceof Error && /^(模型|无法|连接|Responses )/.test(error.message)) throw error
+    throw Error("模型未返回完整回复，请检查协议和模型 ID")
   }
 }

@@ -59,7 +59,9 @@
 .key-options input {accent-color:var(--ink)}
 .model-heading {display:flex;align-items:center;border-top:1px solid var(--rule);padding:13px 0 12px;margin-top:15px;font-size:13px}
 .model-line {display:flex;align-items:center;gap:6px;margin-bottom:7px}
-.model-line input {font-family:Menlo,monospace;font-size:12px!important}
+:is(.provider-form,.cc-list) [role=status] {color:var(--ok);overflow-wrap:anywhere}
+.model-line button {flex:none}
+.model-line input {min-width:0;font-family:Menlo,monospace;font-size:12px!important}
 .catalog {overflow:auto;max-height:140px;border:1px solid var(--rule);background:var(--paper);margin-bottom:10px;border-radius:11px;padding:5px}
 .catalog button {padding:6px 8px;display:flex;justify-content:space-between;width:100%;font-size:13px}
 .catalog button:hover {background:var(--hover)}
@@ -68,7 +70,7 @@
 .provider-form footer .actions {margin:0}
 .provider-form footer small {margin:0 0 0 5px}
 .provider-form footer p {margin-bottom:8px}
-.provider-form [role=alert] {color:var(--bad)}
+:is(.provider-form,.cc-list) [role=alert] {color:var(--bad);overflow-wrap:anywhere}
 .provider-form .actions .danger {font-size:12px;padding:6px}
 .provider-form .actions .danger:hover {background:var(--hover)}
 .menu [role=group]>div:not([role]) {padding:7px 10px 4px;font-size:12px;color:var(--muted)}
@@ -90,3 +92,16 @@
 .agent-preset footer {position:sticky;bottom:-26px;padding:14px 0;border-top:1px solid var(--rule);background:var(--paper)}
 .agent-preset footer button {flex:none}
 .agent-preset .danger {color:var(--bad);font-size:12px}
+.cc-list {min-width:0}
+.cc-list>p {margin-bottom:12px}
+.cc-list label,.cc-list .actions {display:flex;align-items:center;gap:9px}
+.cc-list .provider-row label {flex:1;overflow-wrap:anywhere;min-width:0;cursor:pointer}
+.cc-list button,.cc-list input {flex:none}
+.cc-list .actions {font-size:13px}
+.context-settings .budget-grid {margin-top:12px}
+.context-settings .danger {overflow-wrap:anywhere}
+.context-settings h3 {font-size:14px;margin:16px 0 6px}
+.context-settings .intro {margin-bottom:12px}
+.context-settings p:not(.intro) {margin-top:5px;font-size:12px;line-height:1.55}
+.context-settings .choice {margin:8px 0 2px}
+.context-settings footer {margin-top:15px}

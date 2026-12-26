@@ -1,8 +1,10 @@
+import { windowSize } from "../runtime/context/policy"
+import { version } from "../../package.json"
 import { parseArgs } from "node:util"
 import { limitsSchema } from "../runtime/budget/meter"
 import { priceSchema } from "../runtime/budget/usage"
 
-export const help = `Pomelo 0.5.0 · npm start -- [选项]
+export const help = `Pomelo ${version} · npm start -- [选项]
   --cwd <目录>          指定项目工作目录
   -p, --prompt <任务>   执行单个任务后退出
   --write              免确认写入工作目录
@@ -12,6 +14,9 @@ export const help = `Pomelo 0.5.0 · npm start -- [选项]
   --max-steps <次数>    每项任务的模型调用上限，默认 32
   --allow-web          免确认访问公网，TAVILY_API_KEY 启用搜索
   --concurrency <次数>  只读工具并发上限，默认 4，范围 1～16
+  --context-window <数量>  单次请求上下文窗口，最小 1024 Token
+  --no-auto-compact    禁用自动摘要和溢出重试
+  --no-auto-prune      禁用自动折叠旧工具结果
   --max-tokens <数量>   每项任务累计输入和输出 Token 上限
   --max-cost <美元>     每项任务预估模型费用上限，需配置单价
   --price-input / --price-output <美元>  每百万 Token 输入和输出单价
@@ -23,6 +28,7 @@ export const help = `Pomelo 0.5.0 · npm start -- [选项]
   -h, --help           显示帮助
 
 /processes  后台进程   /stop <进程 ID>  停止后台命令
+/context  当前上下文   /prune  清理历史工具输出   /compact [保留重点]  压缩历史
 /tools  工具列表   /plan  进度   /clear  清空会话   /cancel  取消
 /steer <补充指令>  插入当前任务    /exit  退出
 普通输入按顺序排队。授权时输入 y 仅同意本次操作，回车拒绝。`
@@ -40,6 +46,9 @@ export function options() {
     "allow-web": { type: "boolean" },
     review: { type: "boolean" },
     concurrency: { type: "string" },
+    "context-window": { type: "string" },
+    "no-auto-compact": { type: "boolean" },
+    "no-auto-prune": { type: "boolean" },
     "max-tokens": { type: "string" },
     "max-tools": { type: "string" },
     "max-time-ms": { type: "string" },
@@ -59,6 +68,8 @@ export function options() {
   const concurrency = Number(values.concurrency ?? 4)
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw Error("--concurrency 需要 1～16 的整数")
   const number = (v?: string) => v === undefined ? undefined : v.trim() ? Number(v) : NaN
+  const window = windowSize.optional().safeParse(number(values["context-window"]))
+  if (!window.success) throw Error("--context-window 需要 1024 到 1000000000 的整数")
   const limits = limitsSchema.safeParse({
     maxTokens: number(values["max-tokens"]), maxCostUSD: number(values["max-cost"]),
     maxToolCalls: number(values["max-tools"]), maxDurationMs: number(values["max-time-ms"])
@@ -71,5 +82,5 @@ export function options() {
   const priced = Object.values(rates).some(value => value !== undefined)
   const price = priceSchema.safeParse(rates)
   if ((priced || limits.data.maxCostUSD) && !price.success) throw Error("请同时填写非负单价 --price-input 和 --price-output")
-  return { values, readonly, full, maxSteps, concurrency, limits: limits.data, price: price.data }
+  return { values, readonly, full, window:window.data, maxSteps, concurrency, limits: limits.data, price: price.data }
 }

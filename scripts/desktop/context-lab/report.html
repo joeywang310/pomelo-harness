@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>Pomelo · 上下文压缩实测</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f1;color:#202d29;font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1190px,95%);margin:auto;padding:38px 10px 72px}header,.flex{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.logo{font-weight:700;color:#305b46;letter-spacing:.14em;font-size:12px}.logo:before{content:"";display:inline-block;vertical-align:middle;background:#dfebae;width:17px;height:17px;border-radius:5px 10px 10px;border:3px solid #477f60;margin-right:10px}
+h1{font-size:clamp(25px,4vw,36px);margin:12px 0 1px;line-height:1.35;letter-spacing:-.035em}
+h2,h3,p{margin:0}h2{font-size:17px}h3{font-size:14px;margin:16px 0 6px}p,.muted,small{color:#5b6964}small{font-size:12px}
+label{display:grid;gap:5px;font-size:12px;font-weight:500}input,select,button{font:inherit;color:inherit;background:#fff;border:1px solid #d4dcd6;border-radius:8px;padding:8px 12px;min-width:0;max-width:100%;height:39px}
+button,select,summary{cursor:pointer}button:hover,select:hover{background:#edf3ed}input:focus,button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #b9dbce}
+.tools{display:grid;grid-template-columns:1.55fr 1.25fr 1.1fr .95fr 1fr 1.4fr auto;gap:10px;align-items:end;margin:26px 0 15px}.tools label{min-width:0}
+#info,dialog p,#compare h3{overflow-wrap:anywhere}
+.cards{display:grid;gap:12px;grid-template-columns:repeat(4,minmax(0,1fr))}.card,.panel{background:white;border:1px solid #e1e6df;border-radius:14px;padding:20px 22px;min-width:0}
+.card:first-child{background:#173f34;border-color:#173f34;color:#fff}.card:first-child small{color:#c1d6cd}
+.card b{display:block;font-size:clamp(23px,2.5vw,32px);line-height:1.4;margin:4px 0;font-weight:610;letter-spacing:-.02em}
+.stats{display:grid;grid-template-columns:1.4fr 1fr;gap:12px;margin:12px 0 20px}
+.segment{margin-top:10px;display:grid;align-items:center;grid-template-columns:92px auto 68px;gap:12px;font-size:13px}
+.track,.bar{overflow:hidden;display:flex;border-radius:5px;background:#edf1eb;height:11px}
+.related{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 8px}
+.related button{font-size:12px;padding:5px 9px;height:auto;overflow-wrap:anywhere}
+.related [aria-current]{background:#173f34;color:white;border-color:#173f34;cursor:default}
+.verified{color:#256548}.verified li{font-size:13px;overflow-wrap:anywhere}
+.good{background:#468567}.bad{background:#ce6539}.warn{color:#a93617}.right{text-align:right}
+.mini{display:grid;grid-template-columns:1fr auto;gap:6px 16px;margin:12px 0 0}.mini span{color:#516259}.mini b{font-weight:570}
+.usage{margin-top:14px;height:20px}.legend{margin-top:6px}
+#compare{margin-bottom:18px}#compare p{margin:7px 0 11px}#compare h3{font-weight:600}#compare label{display:flex;align-items:center;font-size:13px;cursor:pointer}
+#compare input{width:16px;height:16px;accent-color:#305b46}#compare table{font-variant-numeric:tabular-nums;text-align:right}
+#compare tr>:first-child{text-align:left;padding-left:0}#compare td{min-width:89px;padding:7px 10px}
+#compare .track{height:6px;margin-top:4px}#compare th{padding:8px 10px;background:white}
+.sheet{padding:0;overflow:hidden}.sheet>.flex{padding:18px 20px 13px}.table{overflow-x:auto}
+table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap;font-size:13px}
+th{font-size:12px;color:#50605a;background:#f7f9f6;font-weight:500}td,th{padding:11px 16px;border-bottom:1px solid #edf0ea}td:last-child,th:last-child{text-align:right}
+td button{padding:0;border:none;height:auto;background:transparent;text-align:left;font-weight:520;color:#165641}
+tbody tr:hover{background:#f7faf7}.badge{display:inline-block;font-size:12px;color:#205e43;background:#e8f3eb;padding:2px 9px;border-radius:6px}
+.badge.alert{color:#a03215;background:#ffede5}dialog{width:min(910px,96vw);max-height:90vh;padding:24px;border:none;border-radius:16px;color:inherit}
+dialog::backdrop{background:#0d241ec0}dialog h2{overflow-wrap:anywhere}dialog .close{position:sticky;top:0;float:right;margin-left:10px}
+pre{font:12px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f6f4;border-radius:8px;padding:12px}
+details{margin-top:14px}details p{padding:8px 0;max-width:92ch}
+.empty{padding:20px;color:#5b6964}hr{border:none;border-top:1px solid #dde6df;margin:20px 0}
+@media(max-width:1040px){.tools{grid-template-columns:repeat(4,minmax(0,1fr))}.tools label:last-of-type{grid-column:span 2}}
+@media(max-width:850px){.cards,.tools{grid-template-columns:repeat(2,minmax(0,1fr))}.tools label:last-of-type{grid-column:auto}.stats{grid-template-columns:1fr}.card,.panel:not(.sheet){padding:15px}.card small{display:block}main{padding-inline:2px}}
+@media(max-width:470px){main{padding-top:22px}.card b{font-size:21px}.card{padding:12px}.cards{gap:7px}.segment{grid-template-columns:84px auto 55px;gap:8px}.card small{font-size:11px}.tools{margin-top:15px}dialog{padding:16px}}
+</style>
+</head>
+<body>
+<main>
+<header><div><div class="logo">POMELO &nbsp; / &nbsp; CONTEXT LAB</div><h1>上下文压缩实测</h1><p id="info"></p></div><button id="reset">重置筛选</button></header>
+<section class="tools">
+<label>供应商与模型<select id="model"><option value="">所有模型</option></select></label>
+<label>测试批次<select id="batch"><option value="">所有批次</option></select></label>
+<label>测试场景<select id="suite"><option value="">所有场景</option></select></label>
+<label>传输模式<select id="mode"><option value="">全部</option><option value="stream">流式</option><option value="normal">非流式</option></select></label>
+<label>执行结果<select id="result"><option value="">全部</option><option value="issue">有未通过项</option><option value="ok">全部通过</option></select></label>
+<label>查找用例<input id="search" autocomplete="off" placeholder="名称、构建或未通过项"></label>
+<button id="final">仅看验收批次</button>
+</section>
+<section class="cards" id="cards"></section>
+<section class="stats">
+<div class="panel"><div class="flex"><h2>按场景查看</h2><small>绿色为通过，橙色为有未通过项</small></div><div id="groups"></div></div>
+<div class="panel"><h2>接口用量与耗时</h2><div id="usage"></div></div>
+</section>
+<section id="compare" class="panel" hidden>
+<div class="flex"><h2>删掉题外话后，继续问六轮要用多少 Token？</h2>
+<label><input id="includeEarlier" type="checkbox">计入删除前的消耗</label></div>
+<p id="method"></p><div id="comparisons"></div>
+</section>
+<section class="panel sheet">
+<div class="flex"><h2 id="title">用例明细</h2><small>点击用例名查看请求、摘要、回答和未通过项</small></div>
+<div class="table"><table><thead><tr><th>结果</th><th>用例</th><th>批次</th><th>请求</th><th>实报 Token</th><th>字段答对</th><th>压缩降幅</th><th>耗时</th></tr></thead><tbody id="list"></tbody></table></div>
+<div id="empty" class="empty" hidden>没有符合筛选条件的用例</div>
+</section>
+<details><summary>统计方法与限制</summary>
+<p>每次运行一个用例计一次。同一道题可多次运行，初测、修复和复测全部保留。验收筛选依次选取首个存在的批次组（ds-final-、ds-main-、official-、stable-、v09-、release-、verify-、final-）。初测与单项复测单独保留。每次均使用合成数据。预期拒绝或取消的场景按是否达到预期判定。HTTP 200 仍可能因输出截断、格式错误或答错而未通过。未通过项可能来自测试断言本身，需结合复测与技术报告判断。</p>
+<p>字段按预期值和类型逐个核对，缺失或没有回答计错。待办与流程另行检查。压缩降幅使用各检查点的本地消息估算值，展示单次降幅的中位数。尝试摘要的任务按发送消息或手动压缩分别统计，只要该任务提交过至少一份检查点就算已写入，包含之后撤销的检查点。分段和同一任务的多次压缩会单独计入摘要调用次数。服务用量包含缓存和推理，推理已计入输出，不重复求和。未收到用量的请求不计入 Token 合计。触及上限只统计日志中明确记录 length 的摘要，早期批次没有此字段。耗时按任务累计，含工具与等待时间，不代表并发测试的总墙钟时间。</p>
+</details>
+</main>
+<dialog id="detail" aria-label="用例详情"><button class="close" id="close">关闭</button><div id="content"></div></dialog>
+<script type="application/json" id="cases"><!--CASES--></script>
+<script>
+const $=id=>document.getElementById(id), data=JSON.parse($("cases").textContent)
+const number=n=>n.toLocaleString("en-US"), percent=n=>Number.isFinite(n)?(n*100).toFixed(1)+"%":"—"
+const seconds=n=>Number.isFinite(n)?(n/1000).toFixed(1)+" 秒":"—"
+const sum=(rows,f)=>rows.reduce((n,x)=>n+f(x),0)
+const q=(list,rate=.5)=>{const ns=list.filter(Number.isFinite).sort((a,b)=>a-b);return ns[Math.ceil(ns.length*rate)-1]}
+const suites={recall:"基础记忆",flow:"会话操作",long:"长上下文",quality:"语义精度",tools:"工具链",boundary:"边界条件",lifecycle:"长任务与并发",budget:"任务预算",work:"文件改动",operations:"工作区工具",dialog:"多轮实聊",legacy:"旧摘要恢复",ui:"界面操作"}
+const kind={main:"主请求",summary:"摘要",review:"复核"}
+const stateName=state=>({success:"成功",error:"出错",cancelled:"已取消"}[state]??state)
+const category={flow:"流程",usage:"用量",fact:"精确回答",format:"格式",pending:"待办",privacy:"隔离"}
+function add(parent,tag,text,cls){
+  const node=document.createElement(tag)
+  if(text!=null) node.textContent=text
+  if(cls) node.className=cls
+  parent.appendChild(node)
+  return node
+}
+function group(rows,f){
+  const m=new Map()
+  for(const row of rows){const k=f(row);if(!m.has(k))m.set(k,[]);m.get(k).push(row)}
+  return m
+}
+const start=new Date(data[0].started).toLocaleDateString("zh-CN",{timeZone:"Asia/Shanghai",year:"numeric",month:"long",day:"numeric"})
+const modelName=x=>[x.environment.providerId,x.environment.model].filter(Boolean).join(" · ")
+const models=[...new Set(data.map(modelName))]
+for(const name of models) $("model").add(new Option(name,name))
+$("info").textContent=[start,...models].join("   /   ")
+const phases=[...new Set(data.map(x=>x.batch))]
+const prefix=["ds-final-","ds-main-","official-","stable-","v09-","release-","verify-","final-"].find(p=>phases.some(k=>k.startsWith(p)))
+const finals=prefix?phases.filter(p=>p.startsWith(prefix)):[]
+$("final").hidden=!finals.length
+for(const name of phases) $("batch").add(new Option(name,name))
+if(finals.length){
+  $("batch").add(new Option("验收批次 · "+prefix+"*","*"))
+  $("final").title="筛选 "+prefix+"* 批次，同时清空其他条件"
+}
+for(const name of new Set(data.map(x=>x.suite))) $("suite").add(new Option(suites[name]??name,name))
+function track(node,shares){
+  for(const [n,color] of shares) {
+    const part=add(node,"span")
+    part.style.width=100*(n||0)+"%"
+    part.style.background=color
+  }
+}
+function details(c){
+  const root=$("content")
+  root.replaceChildren()
+  add(root,"small",c.batch+"   /   "+(suites[c.suite]??c.suite)+"   /   "+modelName(c))
+  add(root,"h2",c.name)
+  add(root,"p",[c.environment.packaged?"打包应用":"开发构建",c.environment.stream?"流式":"非流式",c.tests+" 个断言",
+    number(c.usage.total)+" Token",c.environment.review?"开启复核":"关闭复核",
+    c.environment.control?.startsWith("window-")?"窗口对照 "+c.environment.control.slice(7)+" Token":
+      c.environment.control==="restored"?"同一历史摘要对照":c.environment.control==="direct"?"文件任务原文对照":c.environment.control==="clarify"?"明确任务范围对照":"",
+    c.environment.maxTokens?"任务上限 "+number(c.environment.maxTokens)+" Token":"",
+    c.environment.artifact?"构建 "+c.environment.artifact:"",c.pass?"数据轮次 "+c.pass:"",new Date(c.started).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"})].filter(Boolean).join("  ·  "))
+  const related=data.filter(r=>r.suite===c.suite&&r.name===c.name)
+  if(related.length>1){
+    add(root,"small","同名用例的历次结果，材料和断言可能有调整")
+    const choices=add(root,"div",null,"related")
+    for(const other of related){
+      const link=add(choices,"button",other.batch+" · "+(other.problems.length?"未通过":"通过"),other.problems.length?"warn":null)
+      if(c===other){
+        link.setAttribute("aria-current","true")
+        link.disabled=true
+      }else link.onclick=()=>details(other)
+    }
+  }
+  if(c.problems.length){
+    add(root,"h3","未通过项","warn")
+    for(const p of c.problems) add(root,"pre",[(category[p.category]??"检查")+" · "+p.name,p.details==null?"":typeof p.details==="string"?p.details:JSON.stringify(p.details,null,2)].filter(Boolean).join("\n"))
+  }
+  if(c.passed.length){
+    const checked=add(root,"details",null,"verified")
+    add(checked,"summary","已通过 "+sum(c.passed,k=>k.count)+" 项检查")
+    const list=add(checked,"ul")
+    for(const k of c.passed) add(list,"li",(category[k.category]??"检查")+" · "+k.name+(k.count>1?" × "+k.count:""))
+  }
+  for(const [i,a] of c.actions.entries()){
+    add(root,"hr")
+    const title=(i+1)+"  "+(a.type==="compact"?"手动压缩":"发送问题")+(a.thread&&a.thread!==c.name?" · "+a.thread:"")
+    add(root,"h2",title+"  /  "+stateName(a.status)+"  /  "+seconds(a.elapsed))
+    if(a.notice||a.error) add(root,"p",a.error||a.notice,a.error?"warn":"muted")
+    for(const warning of a.warnings??[]) add(root,"p",warning,"warn")
+    if(a.requests.length) {
+      const table=add(add(root,"div",null,"table"),"table")
+      const tr=add(table,"tr")
+      for(const h of ["步骤","用途","HTTP","输入估算","实报输入","实报输出","其中推理","输出上限","耗时"])add(tr,"th",h)
+      for(const r of a.requests){
+        const line=add(table,"tr"),u=r.tokens
+        for(const value of [r.step,kind[r.kind]??r.kind,r.status??stateName(r.state),r.estimatedInput!=null?number(r.estimatedInput):"—",u?number(u.input+u.read+u.write):"—",u?number(u.output):"—",
+          u?number(u.reasoning??0):"—",r.outputCap==null?"服务默认":number(r.outputCap),seconds(r.ms)]) add(line,"td",value)
+      }
+      for(const r of a.requests.filter(r=>r.kind==="summary"&&(r.finish||r.format||r.nextTypes?.length))){
+        const next=r.nextTypes?.map(t=>({id:"行号",text:"文本",invalid:"格式异常"})[t]??t)
+        add(root,"p",["步骤 "+r.step,r.finish&&"结束原因 "+r.finish,r.envelope&&"摘要包装 "+r.envelope,r.format&&"格式异常 "+r.format,
+          next?.length?"待办来源 "+next.join("、"):""].filter(Boolean).join("  ·  "),r.format?"warn":"muted")
+      }
+    }
+    if(a.tools.length) add(root,"p","工具  "+a.tools.map(([name,state])=>name+" ("+stateName(state)+")").join(" · "))
+    for(const p of a.checkpoints){
+      const node=add(root,"details")
+      add(node,"summary",(p.partial?"轮内":"历史")+"摘要 · "+p.requests+" 段 · "+number(p.before)+" → "+number(p.after)+" · 减少 "+percent(1-p.after/p.before))
+      add(node,"pre",JSON.stringify(p.summary,null,2))
+    }
+    if(a.answer){add(root,"h3","实际回答");add(root,"pre",a.answer)}
+  }
+  if(!$("detail").open) $("detail").showModal()
+  else $("close").focus({preventScroll:true})
+  $("detail").scrollTop=0
+}
+// 只比较同一批次、同一份材料的三条完整对话。缺少实报用量时不把失败请求当作免费。
+function cumulative(c){
+  if(!c)return
+  const manual=c.name==="fresh-manual"
+  if(c.actions.length!==(manual?11:9))return
+  if(c.actions.some(a=>a.status!=="success"||!a.requests.length||a.requests.some(r=>!r.tokens||r.tokens.estimated)))return
+  const start=$("includeEarlier").checked?0:manual?4:3
+  let total=0
+  const values=[]
+  for(const [i,a] of c.actions.entries()){
+    if(i>=start)total+=sum(a.requests,r=>r.tokens.total)
+    if(i>=c.actions.length-6&&a.type==="send")values.push(total)
+  }
+  return values.length===6?values:undefined
+}
+function compare(rows){
+  const area=$("comparisons")
+  area.replaceChildren()
+  $("method").textContent=($("includeEarlier").checked?"从空白会话开始，计入交接、临时问题、更正和后来失效的摘要。":"从删除并重启后开始，手动组计入重新生成摘要的开销。")+
+    "每列为截至该次追问的累计上报量，包含摘要、模型回复及缓存读取。条长按同组最大值缩放。"
+  const formats=[["fresh-direct","原文"],["fresh-manual","手动"],["fresh-auto","自动"]]
+  for(const [batch,grouped] of group(rows.filter(c=>c.suite==="dialog"),c=>c.batch)){
+    const series=formats.map(([id,label])=>[label,cumulative(grouped.find(r=>r.name===id))])
+    if(series.some(([,values])=>!values))continue
+    const high=Math.max(1,...series.flatMap(([,values])=>values))
+    const ref=series[0][1]
+    const warning=grouped.some(c=>c.problems.length)
+    add(area,"h3",batch+" · "+modelName(grouped[0])+" · "+(warning?"有未通过项，请结合用例明细判断":"三组均通过"),warning?"warn":null)
+    const table=add(add(area,"div",null,"table"),"table")
+    const top=add(table,"tr")
+    for(const label of ["模式","项目","入口与批量","测试结果","工单","权限","总核对","相对原文"])add(top,"th",label)
+    for(const [i,[label,values]] of series.entries()){
+      const tr=add(table,"tr")
+      add(tr,"td",label)
+      for(const value of values){
+        const cell=add(tr,"td",number(value))
+        track(add(cell,"div",null,"track"),[[value/high,["#7e9390","#bb873b","#326554"][i]]])
+      }
+      const diff=values[5]-ref[5]
+      add(tr,"td",!i?"基线":(!diff?"相同":(diff>0?"多 ":"少 ")+percent(Math.abs(diff)/ref[5])))
+    }
+  }
+  $("compare").hidden=!area.childElementCount
+}
+function render(){
+  const query=$("search").value.trim().toLowerCase(),batch=$("batch").value,suite=$("suite").value,mode=$("mode").value,result=$("result").value
+  const model=$("model").value
+  const rows=data.filter(r=>(!model||modelName(r)===model)&&(!batch||(batch==="*"?finals.includes(r.batch):batch===r.batch))&&(!suite||suite===r.suite)
+    &&(!mode||r.environment.stream===(mode==="stream"))&&(!result||!!r.problems.length===(result==="issue"))
+    &&(!query||[r.name,r.batch,modelName(r),r.environment.artifact,...r.problems.map(k=>k.name)].join(" ").toLowerCase().includes(query)))
+  compare(rows)
+  const ok=rows.filter(x=>!x.problems.length).length
+  const distinct=new Set(rows.map(r=>r.suite+"/"+r.name)).size
+  const all=rows.flatMap(r=>r.actions.flatMap(a=>a.requests))
+  const attempted=rows.flatMap(r=>r.actions).filter(a=>a.requests.some(r=>r.kind==="summary"))
+  const summary=all.filter(r=>r.kind==="summary"&&r.status===200)
+  const count=key=>sum(rows,x=>x[key])
+  const tokens=key=>sum(rows,x=>x.usage[key])
+  const points=rows.flatMap(x=>x.saved)
+  const cards=$("cards"), groups=$("groups"),usage=$("usage"),list=$("list")
+  for(const node of [cards,groups,usage,list]) node.replaceChildren()
+  for(const [name,value,sub] of [
+    ["场景执行通过",ok+" / "+rows.length,distinct+" 个场景 · "+(rows.length-ok)+" 次有未通过项"],
+    ["字段回答正确率",percent(count("correct")/count("facts")),number(count("correct"))+" / "+number(count("facts"))+" 个精确字段"],
+    ["本地消息降幅中位数",percent(q(points)),points.length+" 份已提交的摘要"],
+    [count("estimated")?"Token 合计（含估算）":"服务上报 Token",number(tokens("total")),all.length+" 条 HTTP 记录 · "+count("withoutUsage")+" 条无用量"]
+  ]){
+    const node=add(cards,"div",null,"card")
+    add(node,"span",name);add(node,"b",value);add(node,"small",sub)
+  }
+  for(const [suite,items] of group(rows,x=>x.suite)){
+    const bar=add(groups,"div",null,"segment"),n=items.filter(r=>!r.problems.length).length
+    add(bar,"span",suites[suite]??suite)
+    track(add(bar,"div",null,"track"),[[n/items.length,"#468567"],[1-n/items.length,"#ce6539"]])
+    add(bar,"span",n+" / "+items.length,"right")
+  }
+  const total=tokens("total")
+  const inTokens=tokens("input")+tokens("read")+tokens("write")
+  track(add(usage,"div",null,"bar usage"),[[inTokens/total,"#396c64"],[tokens("output")/total,"#bb873b"]])
+  add(usage,"p","输入 "+number(inTokens)+"  ·  输出 "+number(tokens("output")),"legend")
+  const stats=add(usage,"div",null,"mini")
+  for(const [k,v] of [
+    ["HTTP 200 / 取消",count("http")+" / "+count("cancelled")],["摘要请求 P50 / P95",seconds(q(summary.map(x=>x.ms)))+" / "+seconds(q(summary.map(x=>x.ms),.95))],
+    ["尝试摘要的任务 / 已写入",attempted.length+" / "+attempted.filter(a=>a.checkpoints.length).length],
+    ["摘要调用 / 触及输出上限",all.filter(r=>r.kind==="summary").length+" / "+summary.filter(r=>r.finish==="length").length],
+    ["缓存读取",number(tokens("read"))+" Token"],["输出中包含的推理",number(tokens("reasoning"))+" Token"],
+    ["工具执行记录",count("tools")],["隔离检查未通过 / 检查总数",count("exposed")+" / "+count("privacy")],["待办检查未通过 / 检查总数",count("missed")+" / "+count("pending")]
+  ]){add(stats,"span",k);add(stats,"b",v,"right")}
+  $("title").textContent="用例明细   ·   "+rows.length+(batch==="*"?"   /   "+prefix+"*":"")
+  $("empty").hidden=!!rows.length
+  for(const c of rows){
+    const tr=add(list,"tr")
+    add(add(tr,"td"),"span",c.problems.length?"核对 "+c.problems.length:"通过",c.problems.length?"badge alert":"badge")
+    add(add(tr,"td"),"button",c.name).onclick=()=>details(c)
+    for(const v of [c.batch,c.calls,number(c.usage.total),c.facts?c.correct+" / "+c.facts:"—",percent(q(c.saved)),seconds(c.elapsed)])add(tr,"td",v)
+  }
+}
+const filters=["model","batch","suite","mode","result","search"]
+for(const id of [...filters,"includeEarlier"]) $(id).oninput=render
+$("reset").onclick=()=>{$("includeEarlier").checked=false;for(const id of filters) $(id).value="";render()}
+$("final").onclick=()=>{$("reset").onclick();$("batch").value="*";render()}
+$("close").onclick=()=>$("detail").close()
+render()
+</script>
+</body>
+</html>

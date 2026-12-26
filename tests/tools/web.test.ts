@@ -99,3 +99,53 @@ test("Tavily uses the bound host, forwards filters, and does not expose credenti
   const bad = tavily(key, async () => ({ ...page(key), status: 403 }))
   await expect(bad.search({ query: "test" }, signal)).rejects.toThrow(/^Tavily HTTP 403$/)
 })
+
+test("web_search validates options before approval and caps, redacts and labels results", async () => {
+  const key = "tavily-local-fixture"
+  const approvals: Request[] = []
+  let sent = 0
+  const search = tavily(key, async (_url, _, post) => {
+    sent++
+    expect(JSON.parse(post!.body)).toMatchObject({
+      query: "模块部署", max_results: 2, include_domains: ["example.org"], search_depth: "basic"
+    })
+    return page(JSON.stringify({ results: [
+      { title: "界".repeat(310), url: "https://example.org/a#part", content: key + "🍊".repeat(700) },
+      { title: "release", url: "https://example.org/b", content: "v1", published_date: "2025-01-01" },
+      { title: "ignored", url: "https://example.org/c", content: "v2" }
+    ] }))
+  })
+  const tools = new ToolSet()
+  webTools(tools, { search, approve: async r => { approvals.push(r); return true } })
+  const run = async (args: object) => tools.get("web_search")!.run(args, signal)
+  for (const args of [{ query: " " }, { query: "q", domains: ["https://example.org"] },
+    { query: "q", max_results: 11 }, { query: "q", recency_days: 0 }, { query: "q", extra: "?" }]) {
+    await expect(run(args)).rejects.toThrow()
+  }
+  const result = JSON.parse(await run({ query: "  模块部署  ", max_results: 2, domains: ["example.org"], recency_days: 7 }))
+  expect(sent).toBe(1)
+  expect(approvals).toHaveLength(1)
+  expect(approvals[0]).toMatchObject({ action: "web", provider: "Tavily" })
+  expect(JSON.parse(approvals[0].target)).toMatchObject({ query: "模块部署", recency_days: 7 })
+  expect(JSON.stringify([approvals, result])).not.toContain(key)
+  expect(result).toMatchObject({ source: "Tavily", untrusted: true })
+  expect(result.results).toHaveLength(2)
+  expect(result.results[0].title.length).toBeLessThanOrEqual(300)
+  expect(result.results[0].snippet.length).toBeLessThanOrEqual(1200)
+  expect(result.results[0].url).toBe("https://example.org/a")
+  expect(result.results[1].published_at).toBe("2025-01-01")
+  tools.dispose()
+})
+
+test("Tavily malformed payloads, redirections and connection errors stay local to the tool", async () => {
+  const key = "fixture-offline"
+  for (const invalid of [" ", "a\nb"]) expect(() => tavily(invalid)).toThrow("Invalid Tavily key")
+  for (const payload of ["", "{", "{}", JSON.stringify({ results: [{ title: key }] })]) {
+    const provider = tavily(key, async () => page(payload))
+    await expect(provider.search({ query: "test" }, signal)).rejects.toThrow(/^Invalid Tavily response$/)
+  }
+  const redirect = tavily(key, async () => ({ ...page(key), status: 302, location: "https://example.org" }))
+  await expect(redirect.search({ query: "test" }, signal)).rejects.toThrow(/^Tavily HTTP 302$/)
+  const failed = tavily(key, async () => { throw Error(key) })
+  await expect(failed.search({ query: "test" }, signal)).rejects.toThrow(/^Tavily connection failed$/)
+})

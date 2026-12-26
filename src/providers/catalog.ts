@@ -1,10 +1,11 @@
+import { responsesModel } from "./responses"
 import { anthropicModel } from "./anthropic"
 import { chatModel, type Http, type Tool } from "./model"
 import { geminiModel } from "./gemini"
 import type { Provider } from "./config"
 
 interface Endpoint {
-  protocol: "openai" | "anthropic" | "gemini"
+  protocol: "openai" | "responses" | "anthropic" | "gemini"
   base: string
 }
 interface ModelPage {
@@ -57,14 +58,20 @@ export async function listModels({ protocol, base }: Endpoint, key: string, http
 }
 
 /** 按供应商创建模型，ID 相同的模型允许出现在不同供应商中。凭据只交给对应协议。 */
-export function customProvider(config: Endpoint & { name: string; models: string[]; key?: string }, http?: Http): Provider {
+export function customProvider(config: Endpoint & { name: string; models: string[]; key?: string; bearer?: boolean; stream?: boolean }, http?: Http): Provider {
   const { protocol, name, base, models, key = "" } = config
   return {
     name, choices: models,
     create(model: string, tools: Map<string, Tool>) {
-      if (protocol === "gemini") return geminiModel(base, model, key, tools, http)
-      if (protocol === "anthropic") return anthropicModel(base, model, key ? { "x-api-key": key } : {}, tools, http)
-      return chatModel(base, model, key, tools, http)
+      const run = build(model, tools)
+      return (history, signal, observe, meter, delta) =>
+        run(history, signal, observe, meter, config.stream === false ? undefined : delta)
     }
+  }
+  function build(model: string, tools: Map<string, Tool>) {
+      if (protocol === "gemini") return geminiModel(base, model, key, tools, http)
+      if (protocol === "anthropic") return anthropicModel(base, model, key ? config.bearer ? { Authorization: "Bearer " + key } : { "x-api-key": key } : {}, tools, http)
+      if (protocol === "responses") return responsesModel(base, model, key, tools, http)
+      return chatModel(base, model, key, tools, http)
   }
 }

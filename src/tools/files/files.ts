@@ -1,3 +1,4 @@
+import { splitsPair } from "../../text"
 import { maxSize, stale, version, load, save } from "./storage"
 import { patchTool } from "../patch/apply"
 import { createTwoFilesPatch } from "diff"
@@ -15,6 +16,7 @@ function page(text: string, start: number, count: number, numbered: boolean, col
   // 超长行不能仅保留首尾，否则缺失的中段无法再读。列号只作用于第一行。
   const first = lines[start - 1]
   if (column > first.length + 1) throw Error("Column exceeds first line length")
+  if (splitsPair(first, column - 1)) throw Error("Column splits a Unicode character. Use the returned column.")
   lines[start - 1] = first.slice(column - 1)
   let output = ""
   let index = start - 1
@@ -22,7 +24,7 @@ function page(text: string, start: number, count: number, numbered: boolean, col
     const prefix = numbered ? (index + 1) + " | " : ""
     if (lines[index].length > 12000) {
       if (index > start - 1) break
-      const width = /[\uD800-\uDBFF]/.test(lines[index][11999]) ? 11999 : 12000
+      const width = splitsPair(lines[index], 12000) ? 11999 : 12000
       return prefix + lines[index].slice(0, width) + "\n[truncated line: offset=" + start + " column=" + (column + width) + "]"
     }
     const line = prefix + lines[index]
@@ -63,12 +65,14 @@ export function fileTools(tools: ToolSet, fs: Paths) {
   tools.set("read_file", tool(
     "Read UTF-8 text at a relative or absolute path, including literal brackets. offset is a 1-based line number. Follow returned offset and optional 1-based column to page through long lines.",
     z.strictObject({ path, offset, limit, column: z.int().positive().optional(), line_numbers: z.boolean().optional() }),
-    async ({ path, offset = 1, limit = 300, column = 1, line_numbers = false }, signal) => {
+    async ({ path, offset = 1, limit = 300, column = 1, line_numbers = false }, signal, _track, read) => {
       const { target: file, info } = await fs.access(path, "read", signal)
       if (!info) throw Error("Not a regular file")
       const text = await load(file, info, signal)
       const output = page(text, offset, limit, line_numbers, column)
-      seen.set(file, version(info)!)
+      const stamp = version(info)!
+      seen.set(file, stamp)
+      read?.(JSON.stringify([file,stamp,offset,limit,column,line_numbers]))
       return output
     }))
 

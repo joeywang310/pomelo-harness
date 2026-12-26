@@ -1,5 +1,9 @@
 import { z } from "zod"
-import type { Stats } from "../src/runtime/budget/meter"
+import type { CheckpointOverview } from "./agent/context-store"
+import { contextSettings, windowSize, type ContextSettings } from "../src/runtime/context/policy"
+import type { ContextSnapshot } from "../src/runtime/context"
+import type { Lane } from "../src/providers/model"
+import type { RequestUsage, Stats } from "../src/runtime/budget/meter"
 import type { Request } from "../src"
 import { permission, settingsCommand, type ProviderCard, type Preset, type Config } from "./settings/providers"
 
@@ -15,6 +19,13 @@ export const command = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("select"), id }),
   z.strictObject({ type: z.literal("new"), id }),
   z.strictObject({ type: z.literal("delete"), id }),
+  z.strictObject({ type: z.literal("deleteTurn"), id, turnId: id }),
+  z.strictObject({ type: z.literal("prune"), id }),
+  z.strictObject({ type: z.literal("compact"), id, focus:z.string().trim().max(1000).optional() }),
+  z.strictObject({ type: z.literal("checkpoints"), id, before:z.int().positive().optional() }),
+  z.strictObject({ type: z.literal("undoCompact"), id, checkpoint:id }),
+  z.strictObject({ type: z.literal("contextSettings"), settings: contextSettings }),
+  z.strictObject({ type: z.literal("contextWindow"), providerId: text.max(64), model: text.max(200), size: windowSize.optional() }),
   z.strictObject({ type: z.literal("rename"), id, text: text.max(100) }),
   z.strictObject({ type: z.literal("send"), id, text, check: text.max(4096).optional() }),
   z.strictObject({ type: z.literal("cancel"), id }),
@@ -22,6 +33,11 @@ export const command = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("reply"), id, token: id, answer: z.union([text, z.boolean()]) }),
   z.strictObject({ type: z.literal("mode"), id, mode: permission }),
   z.strictObject({ type: z.literal("model"), id, providerId: text.max(64), model: text.max(200) }),
+  z.strictObject({ type: z.literal("metrics"), days: z.union([z.literal(1), z.literal(7), z.literal(30), z.literal(0)]),
+    root: path.optional(), provider: text.max(320).optional(), model: text.max(320).optional(),
+    version: text.max(64).optional(), state: z.enum(["active","success","error","cancelled","interrupted"]).optional(),
+    range: z.strictObject({ from:z.int().nonnegative(), to:z.int().positive() }).refine(v => v.from < v.to).optional(),
+    page: z.int().min(0).max(1_000_000) }),
   z.strictObject({ type: z.literal("logs"), id, run: id.optional(), entry: z.int().positive().optional() }),
   z.strictObject({ type: z.literal("inspect"), id, kind: z.enum(["list", "file", "changes", "diff", "staged"]), path }),
   z.strictObject({ type: z.literal("save"), id, path, base: z.string().max(1_000_000), content: z.string().max(1_000_000) }),
@@ -33,18 +49,23 @@ export type Input = Command | { type: "folder"; root: string } | { type: "shutdo
   | { type: "tryManual"; command: Extract<Command, { type: "save" | "terminal" }> }
   | { type: "checkSettings" } | { type: "configure"; config: Config; activate?: string; initial?: boolean; invalid?: boolean }
 export type Entry =
-  | { type: "user" | "assistant" | "note" | "error" | "warning"; text: string }
+  | { type: "user" | "assistant" | "note" | "error" | "warning"; text: string; turnId?: string }
   | { type: "tool"; name: string; label: string; output: string; state: "active" | "success" | "error"; diff?: string }
 export type Pending = { token: string; request: Request | { action: "ask"; question: string } }
 
 export interface Thread {
+  streaming?: string
+  compressing?: "manual" | "auto"
+  contextNotice?: { text:string; error?:boolean }
   id: string
   root: string
   title: string
+  renamed?: boolean
   updated: number
   mode: Preset["mode"]
   model: string
   providerId?: string
+  context?: { tokens: number; restored?: boolean; messagesOnly?: boolean; reclaimable?: number; pruned?: number }
   stats?: Stats
   running?: { id: string; command: string; tty: boolean }[]
   entries: Entry[]
@@ -54,6 +75,9 @@ export interface Thread {
   pending?: Pending
 }
 export interface View {
+  checkpoints?: CheckpointOverview
+  contextSettings: ContextSettings
+  windows: Record<string, number>
   chat?: Thread
   threads: Pick<Thread, "id" | "root" | "title" | "updated" | "status">[]
   providers: ProviderCard[]
@@ -76,6 +100,34 @@ export interface LogItem {
   duration?: number
   status?: number
   tokens?: number
+  // 所有新增字段均可缺省，旧版摘要不要求解压或重写。
+  context?: ContextSnapshot
+  provider?: string
+  model?: string
+  version?: string
+  checkConfigured?: boolean
+  review?: boolean
+  compact?: boolean
+  usage?: RequestUsage
+  headersMs?: number
+  requestMs?: number
+  lane?: Lane
+  queueMs?: number
+  parallel?: number
+  groupParallel?: number
+  position?: number
+  executed?: boolean
+  rawTokens?: number
+  sentTokens?: number
+  captureClipped?: boolean
+  outputClipped?: boolean
+  checkApproval?: boolean
+  rawChars?: number
+  sentChars?: number
+  truncated?: boolean
+  refused?: boolean
+  automatic?: boolean
+  retrySource?: "completion" | "check" | "review"
 }
 export interface LogList { tasks: LogItem[]; items: LogItem[]; warning?: string }
 export interface LogDetail { input: string; output: string }

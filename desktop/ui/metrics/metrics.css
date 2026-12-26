@@ -1,0 +1,94 @@
+.sidebar nav button[aria-pressed=true] {background:var(--chosen);font-weight:550}
+.mc {
+  --m0:light-dark(#34815c,#6dc395);--m1:light-dark(#587bcb,#88a5ef);--m2:var(--brand);
+  --m3:light-dark(#cf5b53,#ec8e84);--m4:light-dark(#916ac3,#ba95e8);--m5:var(--muted);
+  display:flex;flex-direction:column;min-height:0;flex:1;font-size:13px;font-variant-numeric:tabular-nums;
+  container-type:inline-size
+}
+.mc-tabs,.mc-filters,.mc-head,.mc-switch,.mc h3,.mc-pages,.mc-legend,.mc-legend span,.mc-issue {display:flex;align-items:center;gap:8px}
+.mc-tabs {border-bottom:1px solid var(--line);padding:0 26px;gap:24px}
+.mc-tabs button:not(.icon) {padding:10px 1px 12px;border-radius:0;border-bottom:2px solid transparent;color:var(--secondary)}
+.mc-tabs button[aria-pressed=true] {color:var(--ink);font-weight:600;border-color:var(--brand)}
+.mc-body {overflow:auto;flex:1;background:var(--subtle)}
+.mc-content {display:flex;flex-direction:column;max-width:1480px;gap:16px;padding:20px 26px;margin:auto}
+.mc-filters {flex-wrap:wrap}
+.mc-range {width:100%;display:flex;align-items:center;flex-wrap:wrap;gap:10px;color:var(--secondary);font-size:12px}
+.mc-range input {border:1px solid var(--line);padding:5px 8px;border-radius:7px;background:var(--paper)}
+.mc-error {margin-left:auto;color:var(--bad);text-decoration:underline}
+.mc-filters select {max-width:14%;min-width:90px;padding:6px 8px;cursor:pointer;border:1px solid var(--line);border-radius:8px;background:var(--paper);font-size:12px;text-overflow:ellipsis}
+.mc-filters select:focus {outline:1px solid var(--accent)}
+.mc-filters button,.mc-head>button:not(.mc-task) {color:var(--secondary);font-size:12px;padding:5px 8px;gap:3px}
+.mc-filters button:hover,.mc-head>button:hover,.mc-switch button:hover {background:var(--hover)}
+.mc-stats,.mc-card {border:1px solid var(--line);border-radius:13px;background:var(--paper);min-width:0}
+.mc-stats {display:flex;flex-wrap:wrap;row-gap:16px;padding:18px 0}
+.mc-stats>div {flex:1 1 142px;padding:0 18px;display:flex;flex-direction:column;gap:3px;overflow-wrap:anywhere}
+.mc-stats>div+div {border-left:1px solid var(--line)}
+.mc-stats strong {font-size:clamp(18px,2.15cqw,29px);font-weight:580;letter-spacing:-.6px}
+.mc-stats span,.mc-kv span,.mc-legend span,.mc-issue {color:var(--secondary);font-size:12px}
+.mc small,.mc-note,.mc footer {font-size:11.5px;color:var(--muted);font-weight:400}
+.mc footer {text-align:center;padding:4px 0 12px}
+.mc-card {padding:17px 20px}
+.mc-grid {display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px}
+.mc h3 {font-size:14px;font-weight:575}
+.mc h3 svg {color:var(--secondary);width:16px}
+.mc-head {justify-content:space-between}
+.mc-note {margin:14px 0 0;line-height:1.7}
+.mc-note+h3 {margin-top:16px}
+.mc-switch {gap:2px;padding:3px;border-radius:8px;background:var(--panel);font-size:11.5px}
+.mc-switch button {border-radius:6px;padding:3px 10px;color:var(--secondary)}
+.mc-switch button[aria-pressed=true] {background:var(--paper);color:var(--ink);box-shadow:0 1px 4px #0001}
+.mc-chart {display:flex;overflow-x:auto;padding:26px 0 0;text-align:center;font-size:11px}
+.mc-chart>div {flex:1;min-width:13px}
+.mc-chart>div>div {display:flex;align-items:flex-end;justify-content:center;height:104px;
+  background:repeating-linear-gradient(to bottom,var(--line) 0 1px,transparent 1px 33.333%);border-bottom:1px solid var(--line)}
+.mc-chart i {background:var(--m0);position:relative;width:min(55%,42px);border-radius:4px 4px 0 0;opacity:.86}
+.mc-chart>div:hover i {opacity:1;background:var(--brand)}
+.mc-chart b {position:absolute;top:-20px;left:50%;transform:translateX(-50%);font-weight:500;font-style:normal;white-space:nowrap}
+.mc-chart small {font-size:10.5px;display:block;margin-top:7px;white-space:nowrap}
+.mc-strip {display:flex;height:10px;overflow:hidden;border-radius:6px;background:var(--panel);margin:20px 0 13px}
+.mc-legend {flex-wrap:wrap;gap:9px 16px}
+.mc-legend span {gap:6px}
+.mc-legend i {height:8px;width:8px;border-radius:3px}
+.mc b {font-weight:550;color:var(--ink)}
+.mc-kv {display:grid;grid-template-columns:1fr 1fr;gap:10px 20px;margin-top:18px}
+.mc-kv span {display:flex;justify-content:space-between;gap:6px}
+.mc-issue {margin-top:11px;gap:12px}
+.mc-issue span,.mc-rank {display:block;height:5px;border-radius:5px;background:var(--panel);flex:1}
+.mc-issue i,.mc-rank i {display:block;height:100%;background:var(--m3);border-radius:5px}
+.mc-rank {margin-top:5px}
+.mc-rank i {background:var(--m1)}
+.mc-scroll {overflow:auto;margin:11px -5px 0}
+.mc table {width:100%;text-align:right;font-size:12px;border-collapse:collapse;white-space:nowrap}
+.mc th,.mc td {padding:10px 9px;max-width:220px;text-overflow:ellipsis;overflow:hidden}
+.mc th {color:var(--muted);font-size:11.5px;font-weight:450;background:var(--subtle)}
+.mc th:first-child,.mc td:first-child {text-align:left}
+.mc tbody tr+tr {border-top:1px solid var(--line)}
+.mc td small {display:block;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.mc td button,.mc-task {display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;text-align:left;white-space:nowrap;font-weight:530}
+.mc td button:hover {text-decoration:underline}
+.mc-runs tbody tr {cursor:pointer}
+.mc-runs tbody tr:hover {background:var(--subtle)}
+.mc-runs td:first-child {width:34%;max-width:25cqw}
+.mc-runs td:nth-child(2) {max-width:16cqw}
+.mc-runs .log-state {justify-content:flex-end}
+.mc-empty {display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;color:var(--muted);height:52vh}
+.mc-empty svg {width:34px;height:34px;color:var(--accent)}
+.mc-empty b {font-size:16px}
+.mc-task {font-size:16px;flex:1;min-width:0}
+.mc-timeline .log-list {margin:0;max-height:70vh}
+.mc-timeline .log-filters {display:flex}
+.mc-timeline .log-row-text>span:nth-child(2) {max-width:65cqw}
+.mc-timeline .log-bar {height:6px}
+.mc-timeline .log-row-text .log-metrics {color:var(--secondary)}
+.mc-back {overflow-wrap:anywhere}
+@container (max-width:820px) {
+  .mc-content {padding:14px 16px;gap:12px}
+  .mc-grid {grid-template-columns:minmax(0,1fr);gap:12px}
+  .mc-card {padding:14px}
+  .mc-stats>div {padding:0 12px;flex-basis:126px}
+  .mc-tabs {padding:0 17px;gap:18px}
+  .mc-filters select {max-width:17%}
+  .mc-runs td:first-child {max-width:180px}
+  .mc th,.mc td {padding:9px 5px;font-size:11px}
+  .mc-stats>div {flex-basis:115px}
+}

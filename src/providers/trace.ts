@@ -1,3 +1,7 @@
+import { prefix, suffix } from "../text"
+import { estimate } from "../runtime/output/estimate"
+import type { ContextSnapshot } from "../runtime/context"
+import type { RequestUsage } from "../runtime/budget/meter"
 import { usageOf } from "../runtime/budget/usage"
 
 /**
@@ -6,11 +10,11 @@ import { usageOf } from "../runtime/budget/usage"
  */
 export type Encode = (value: unknown) => string
 export type ObserveHttp = (event:
-  | { type: "request"; url: string; input: string; encode: Encode }
-  | { type: "response"; status?: number; ok: boolean; cancelled?: boolean; output: string; tokens?: number }
+  | { type: "request"; url: string; input: string; encode: Encode; toolTokens?: number; context?: ContextSnapshot }
+  | { type: "response"; status?: number; ok: boolean; cancelled?: boolean; output: string; tokens?: number; reportedInput?: number; usage?: RequestUsage; headersMs?: number; requestMs?: number }
 ) => void
 
-export function logEncoder(credentials: string[] = []): Encode {
+export function logEncoder(credentials: string[] = [], limitLog = true): Encode {
   function mask(text: string) {
     for (const secret of credentials) if (secret) text = text.replaceAll(secret, "[已隐藏]")
     return text
@@ -38,8 +42,8 @@ export function logEncoder(credentials: string[] = []): Encode {
       const data = serialize(value, 0)
       // 保留首尾，长请求的末尾通常是最新的工具结果。这里只限制日志，不改变实际的 HTTP 内容。
       if (!data) return ""
-      if (data.length > 512_000) return JSON.stringify({ truncated: true, characters: data.length,
-        start: data.slice(0, 256_000), end: data.slice(-256_000) })
+      if (limitLog && data.length > 512_000) return JSON.stringify({ truncated: true, characters: data.length,
+        start: prefix(data,256_000), end: suffix(data,256_000) })
       return data
     } catch { return JSON.stringify({ error: "记录内容无法序列化" }) }
   }
@@ -53,11 +57,14 @@ export function traceRequest(observe: ObserveHttp, url: string, headers: Record<
   try {
     const parsed = new URL(url)
     target = JSON.parse(encode(parsed.origin + parsed.pathname))
-    observe({ type: "request", url: target, encode, input: encode({ method: "POST", url: target,
+    const tools = (body as { tools?: unknown[] }).tools
+    const toolTokens = tools?.length ? estimate(JSON.stringify(tools)) : 0
+    observe({ type: "request", url: target, encode, toolTokens, input: encode({ method: "POST", url: target,
       headers: { "content-type": "application/json", "anthropic-version": headers["anthropic-version"] }, body }) })
   } catch { /* 诊断失败不能打断请求。 */ }
 
-  return (response?: Response, data?: unknown, cancelled?: boolean) => {
+  return (response?: Response, data?: unknown, cancelled?: boolean, usage?: RequestUsage | void,
+    headersMs?: number, requestMs?: number) => {
     try {
       const status = response?.status
       const ok = !!response?.ok && data !== undefined
@@ -66,12 +73,12 @@ export function traceRequest(observe: ObserveHttp, url: string, headers: Record<
         const value = response?.headers.get(name)
         if (value) allowed[name] = value
       }
-      const { reported: tokens } = usageOf(data)
+      const { reported: tokens, reportedInput } = usageOf(data)
       // 错误页可能原样回显网关凭据，只展示状态和主流程归类后的错误。
       const error = cancelled ? "请求已取消" : !response ? "没有收到模型响应，请查看任务错误" :
         !response.ok ? "模型服务返回 HTTP " + status + "，已省略错误正文" : !ok ? "未能解析响应内容" : undefined
       const output = encode({ status, headers: allowed, body: ok ? data : undefined, error })
-      observe({ type: "response", status, ok, output, tokens, cancelled })
+      observe({ type: "response", status, ok, output, tokens, reportedInput, cancelled, usage: usage || undefined, headersMs, requestMs })
     } catch { /* 观察者与实际请求独立。 */ }
   }
 }

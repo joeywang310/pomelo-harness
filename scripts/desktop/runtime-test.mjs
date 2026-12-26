@@ -1,4 +1,4 @@
-// V0.5 的集成测试。模型来自回环地址，搜索请求在审批处拒绝，不发送任何真实查询。
+// V0.7 的集成测试。模型来自回环地址，搜索请求在审批处拒绝，不发送任何真实查询。
 import { strict as assert } from "node:assert"
 import { createServer } from "node:http"
 import { mkdtemp, mkdir, readFile, writeFile, rm, readdir } from "node:fs/promises"
@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { _electron } from "playwright"
 
+const { version } = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"))
 const temp = await mkdtemp(join(tmpdir(), "pomelo-runtime-"))
 const home = join(temp, "data"), root = join(temp, "project")
 await mkdir(home)
@@ -16,7 +17,7 @@ const key = "tvly-secret-test-only-305"
 const requests = []
 const server = createServer(async (req, res) => {
   let raw = ""
-  for await (const chunk of req) raw += chunk
+  for await (const chunk of req.setEncoding("utf8")) raw += chunk
   const body = JSON.parse(raw)
   requests.push(body)
   const last = body.messages.at(-1)
@@ -42,10 +43,11 @@ const server = createServer(async (req, res) => {
   }
   const answer = body.tools ? "已收到结果" : '{"status":"completed"}'
   const message = { role: "assistant", content: calls.length ? null : answer, tool_calls: calls }
+  const input = !body.tools ? 1000 : last.role === "user" ? 6000 : 8000
   res.writeHead(200, { "Content-Type": "application/json" })
   res.end(JSON.stringify({
     choices: [{ message, finish_reason: calls.length ? "tool_calls" : "stop" }],
-    usage: { prompt_tokens: 80, completion_tokens: 20, total_tokens: 100 }
+    usage: { prompt_tokens: input, prompt_tokens_details:{cached_tokens: input/4}, completion_tokens: 20, total_tokens: input+20 }
   }))
 })
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve))
@@ -126,8 +128,8 @@ try {
   await idle()
   assert.equal(await readFile(join(root, "c"), "utf8"), "third\n")
   const { chat } = await current()
-  assert.equal(chat.stats.total, 300)
-  assert.equal(chat.stats.costUSD, 0.00072)
+  assert.equal(chat.stats.total, 15060)
+  assert.equal(chat.stats.costUSD, 0.03024)
   assert.equal(chat.stats.toolCalls, 3)
   assert.equal(chat.step, 3)
   assert.equal(requests[2].tools, undefined)
@@ -136,6 +138,35 @@ try {
   const outputs = chat.entries.filter(e => e.type === "tool")
   assert.deepEqual(outputs.map(e => e.state), ["success", "success", "success"])
   assert.deepEqual(outputs.slice(0, 2).map(e => e.output), ["alpha\n", "beta\n"])
+  assert.ok(chat.context.tokens > 8000 && chat.context.tokens < 8100)
+  const trigger = page.locator(".ctx-trigger")
+  await trigger.click()
+  const context = page.getByRole("dialog",{name:"上下文分析器"})
+  await context.getByText("2,000 Token · 25%").waitFor()
+  assert.equal(await context.locator(".ctx-part").count(),5)
+  assert.equal(await context.locator(".ctx-rank").count(),5)
+  assert.equal(await context.locator(".ctx-trend button").count(),3)
+  assert.match(await context.locator(".ctx-step").innerText(),/第 2 轮/)
+  await shot("context")
+  await context.getByTitle("下一轮").click()
+  assert.match(await context.locator(".ctx-step").innerText(),/复核/)
+  assert.equal(await context.locator(".ctx-part span").nth(1).innerText(),"0")
+  await context.getByTitle("设置上下文窗口").click()
+  await context.getByLabel("窗口上限（Token）").fill("20000")
+  await context.getByRole("button",{name:"保存"}).click()
+  assert.equal(await trigger.innerText(),(chat.context.tokens/200).toFixed(1)+"%")
+  await page.setViewportSize({width:900,height:620})
+  await page.evaluate(()=>document.documentElement.dataset.theme="dark")
+  assert.ok(await context.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().top>=0))
+  await shot("context-dark")
+  await page.keyboard.press("Escape")
+  await context.waitFor({state:"hidden"})
+  await page.locator("#prompt").fill("草稿".repeat(100))
+  assert.match(await trigger.getAttribute("title"),/20,000/)
+  assert.notEqual(await trigger.innerText(),(chat.context.tokens/200).toFixed(1)+"%")
+  await page.locator("#prompt").fill("")
+  await page.setViewportSize({width:1360,height:870})
+  await page.evaluate(()=>document.documentElement.dataset.theme="light")
   const logs = await page.evaluate(async () => {
     const id = window.view.chat.id
     const read = async extra => JSON.parse(await window.pomelo.send({ type: "logs", id, ...extra }))
@@ -148,6 +179,58 @@ try {
     assert.equal(JSON.parse(row.output).output, outputs[i].output)
   }
 
+  // 真实 IPC、价格配置和本地模型。执行成功不等价于验收通过。
+  const metrics = await page.evaluate(async () => JSON.parse(await window.pomelo.send({ type: "metrics", days: 7, page: 0 })))
+  assert.equal(metrics.count, 1)
+  assert.equal(metrics.checked, 0)
+  assert.equal(metrics.runs[0].check, "未配置")
+  assert.equal(metrics.totals.total, chat.stats.total)
+  assert.equal(metrics.totals.cost, chat.stats.costUSD)
+  assert.equal(metrics.totals.reviews, 1)
+  assert.equal(metrics.headers.samples, 3)
+  assert.equal(metrics.peak, 2)
+  assert.equal(metrics.ranking[0].calls, 2)
+  assert.equal(metrics.ranking[0].peak, 2)
+  assert.equal(metrics.ranking[0].wait.samples, 2)
+  assert.ok(!JSON.stringify(metrics).includes(key))
+  await click("观测中心")
+  await page.locator(".mc-stats").waitFor()
+  await page.getByLabel("执行状态",{exact:true}).selectOption("error")
+  await page.locator(".mc-empty").waitFor()
+  await page.getByLabel("时间范围").selectOption("custom")
+  await page.getByLabel("开始时间").fill("2026-12-26T10:00")
+  await page.getByLabel("结束时间").fill("2026-12-26T09:00")
+  await page.getByText(/请填写有效的时间范围/).waitFor()
+  await click("重置")
+  await page.locator(".mc-stats").waitFor()
+  await shot("metrics-overview")
+  await click("Token 与成本")
+  await page.locator(".mc-stats").getByText("$0.0302").waitFor()
+  await page.getByLabel("时间范围").selectOption("1")
+  await page.getByLabel("模型", {exact:true}).selectOption("local-test")
+  await page.getByLabel("版本", {exact:true}).selectOption(version)
+  await page.locator(".mc-switch").getByText("费用").click()
+  await shot("metrics-usage")
+  await click("工具分析")
+  await page.locator(".mc").getByText("read_file", {exact:true}).waitFor()
+  await page.setViewportSize({width:900,height:620})
+  await page.evaluate(()=>document.documentElement.dataset.theme="dark")
+  assert.ok(await page.locator(".mc-body").evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  await page.waitForTimeout(200)
+  await shot("metrics-tools")
+  await click("执行链路")
+  await page.locator(".mc-runs button").first().click()
+  await page.locator(".mc-timeline .log-row.kind-tool").first().waitFor()
+  await shot("metrics-trace-narrow")
+  await page.setViewportSize({width:1360,height:870})
+  await page.evaluate(()=>document.documentElement.dataset.theme="light")
+  await page.waitForTimeout(200)
+  await shot("metrics-trace")
+  await page.getByRole("button",{name:"第 3 轮 · 复核"}).click()
+  await page.locator(".log-messages").waitFor()
+  await page.getByTitle("关闭日志详情").click()
+  await click("返回列表")
+  await click("返回工作区")
   await submit("后台")
   await text("允许执行命令？").waitFor()
   await click("允许一次")
@@ -163,11 +246,25 @@ try {
   await app.close()
   await launch()
   assert.equal((await current()).search.ready, true)
+  assert.equal((await current()).chat.context.restored, true)
+  assert.match(await page.locator(".ctx-trigger").getAttribute("title"), /20,000/)
+  await page.locator(".ctx-trigger").click()
+  await page.getByLabel("上下文任务").selectOption({index:1})
+  await page.locator(".ctx-rounds").getByText("apply_patch", {exact:true}).waitFor()
+  await page.locator(".ctx-trend button").first().click()
+  await page.getByText("这一轮没有回填工具结果").waitFor()
+  await page.getByTitle("关闭分析器").click()
   await submit("搜索")
   await text("允许联网请求？").waitFor()
   assert.match(await page.locator(".approval").innerText(), /public test/)
   await click("拒绝")
   await idle()
+  await click("观测中心")
+  await click("工具分析")
+  await page.locator(".mc-error").first().click()
+  await page.locator(".log-dialog").waitFor()
+  await page.keyboard.press("Escape")
+  await click("返回工作区")
   assert.ok(!JSON.stringify(requests).includes(key))
   await open()
   await click("联网工具")
@@ -196,7 +293,7 @@ try {
   await new Promise(resolve => setTimeout(resolve, 1750))
   await assert.rejects(readFile(join(root, "leaked")), { code: "ENOENT" })
   assert.deepEqual(errors, [])
-  console.log("PASS · 搜索密钥、预算、并发工具与日志配对、补丁审批、语义复核、后台伪终端、手动停止和退出清理")
+  console.log("PASS · 上下文圆环、逐轮分析、切换任务及重启恢复、观测中心四页、区间校验、错误定位、搜索密钥、预算、并发工具与日志配对、补丁审批、语义复核、后台伪终端、手动停止和退出清理")
 } finally {
   await app?.close()
   server.close()

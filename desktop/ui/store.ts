@@ -8,13 +8,14 @@ export const modes = {
   full: { label: "完全权限", hint: "免确认执行命令、联网和访问外部路径" }
 }
 export const modeKeys = Object.keys(modes) as (keyof typeof modes)[]
-type Modal = "settings" | "search" | "rename" | "delete" | "files"
+type Modal = "checkpoints" | "compact" | "settings" | "search" | "rename" | "delete" | "files"
 type Theme = "light" | "dark" | "auto"
 
 interface UI {
   view?: View
   offline?: boolean
   toast?: string
+  observing?: boolean
   side: boolean
   tab?: Tab
   modal?: Modal
@@ -41,7 +42,11 @@ export function toast(message: string) {
 
 // 成功时 IPC 返回字符串（可为空），失败时统一显示错误，调用方保留尚未发送的输入。
 export async function send(input: Command) {
-  try { return await window.pomelo.send(input) }
+  try {
+    const result = await window.pomelo.send(input)
+    if (["select","new","open","example"].includes(input.type)) set({ observing: false })
+    return result
+  }
   catch (e) { toast(String(e).split("Error: ").at(-1) || "操作失败") }
 }
 

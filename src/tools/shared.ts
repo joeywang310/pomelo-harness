@@ -1,13 +1,14 @@
+import { prefix, suffix } from "../text"
 import { z } from "zod"
-import type { Tool, TrackCommand } from "../providers/model"
+import type { Tool, TrackCommand, TrackRead } from "../providers/model"
 
 // 同一份 Zod 定义既用于生成发给模型的参数说明，也负责执行前校验。
 // 只有 input.parse 成功后，具体工具才会收到已校验且有类型的参数。
 export function tool<S extends z.ZodObject>(
   description: string, input: S,
-  run: (args: z.infer<S>, signal: AbortSignal, track?: TrackCommand) => Promise<string>
+  run: (args: z.infer<S>, signal: AbortSignal, track?: TrackCommand, read?: TrackRead) => Promise<string>
 ): Tool {
-  return { description, input, run: (args, signal, track) => run(input.parse(args), signal, track) }
+  return { description, input, run: (args, signal, track, read) => run(input.parse(args), signal, track, read) }
 }
 
 export const path = z.string().min(1).max(4096)
@@ -22,11 +23,8 @@ export function clip(text: string, max = 14_000) {
   if (text.length <= max) return text
   const marker = "\n… [output truncated] …\n"
   const side = Math.floor((max - marker.length) / 2)
-  if (side < 1) return text.slice(0, Math.max(0, max))
-  // 尽量不在 Unicode 代理对中间切断。
-  const head = /[\uD800-\uDBFF]/.test(text[side - 1]) ? side - 1 : side
-  const tail = /[\uDC00-\uDFFF]/.test(text[text.length - side]) ? side - 1 : side
-  return text.slice(0, head) + marker + text.slice(text.length - tail)
+  if (side < 1) return prefix(text,max)
+  return prefix(text,side) + marker + suffix(text,side)
 }
 
 export type Request =

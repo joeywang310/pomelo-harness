@@ -17,7 +17,7 @@ export function shippingFee(total) {
 }
 `
 const tests = `import { strict as assert } from "node:assert"
-import { shippingFee } from "../src/shipping.mjs"
+import { shippingFee } from "./src/shipping.mjs"
 for (const [total, fee] of [[49, 5], [50, 0], [51, 0]]) assert.equal(shippingFee(total), fee)
 `
 const verify = "node verify.mjs"

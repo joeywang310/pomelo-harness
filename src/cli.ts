@@ -1,7 +1,9 @@
+import { contextBudget, defaults } from "./runtime/context/policy"
+import { version } from "../package.json"
 import { createInterface } from "node:readline"
 import { realpath } from "node:fs/promises"
 import { options, help } from "./cli/options"
-import { connect, codingPrompt, Session, workspace, shell, tavily, clip, captureLimit } from "./index"
+import { connect, codingPrompt, Session, workspace, provider, shell, tavily, clip, captureLimit } from "./index"
 import { display, terminal } from "./cli/terminal"
 
 /**
@@ -24,11 +26,15 @@ async function main() {
     approve: full ? async () => true : interactive && !readonly ? ui.approve : undefined,
     ask: interactive && !readonly ? ui.ask : undefined
   })
-  const { label, model } = await connect(tools)
+  const source = await provider()
+  const { label, model } = await connect(tools,undefined,source)
+  const policy = contextBudget(source.choices[0],opts.window,{
+    ...defaults, autoPrune:!values["no-auto-prune"],autoCompact:!values["no-auto-compact"]
+  })
   let failedChecks = 0
   const checkCommand = values.check
   const session = new Session({
-    tools, model, maxSteps, limits, price, concurrency, review: values.review,
+    context:()=>policy, tools, model, maxSteps, limits, price, concurrency, review: values.review,
     extend: interactive ? (target, signal) => ui.approve({ action: "budget", target }, signal) : undefined,
     emit(event) {
       if (event.type === "step" && event.number === 1) failedChecks = 0
@@ -49,7 +55,7 @@ async function main() {
     } : undefined
   }, codingPrompt(cwd, interactive && !readonly))
 
-  console.error("Pomelo 0.5.0 ·", label, "·", display(cwd))
+  console.error("Pomelo " + version + " ·", label, "·", display(cwd))
   console.error([...tools.keys()].join(", "))
   if (interactive) console.error("/help 查看帮助 · /tools 工具列表 · /exit 退出")
   if (full) console.error("完全权限 · 联网、外部路径、写入和任意命令均免确认")
@@ -59,6 +65,10 @@ async function main() {
   const input = createInterface({ input: process.stdin, output: process.stdout, terminal: interactive })
   let closed = false
   function submit(text: string) {
+    if (session.compacting) {
+      console.log("正在手动压缩，请稍后再发送")
+      return
+    }
     // 忙碌时 submit 只负责排队。只有启动执行循环的那次调用负责在结束后恢复提示符。
     const queued = session.busy
     if (queued) console.error("已排队")
@@ -101,11 +111,33 @@ async function main() {
         .then(output => console.log(display(output))).catch(error => console.error(display(String(error))))
     }
     else if (text === "/plan") console.log(ui.plan)
+    else if (text === "/context") {
+      console.log("会话消息约 " + session.messageTokens + " / " + policy.window + " Token（不含工具定义），可清理约 " +
+        session.reclaimable.saved + " Token，自动压缩" + (policy.autoCompact ? "阈值 " + policy.trigger : "已关闭"))
+    }
+    else if (/^\/compact(?:\s|$)/.test(text)) {
+      if (session.busy) console.log("请等待当前任务结束")
+      else session.compact(text.slice(8).trim()).catch(error=>{
+        console.error("压缩失败",display(String(error)))
+        if (!interactive) process.exitCode = 1
+      }).finally(()=>{
+        if (closed) session.dispose()
+        else if (interactive) input.prompt()
+      })
+    }
+    else if (text === "/prune") {
+      if (session.busy) console.log("请等待当前任务结束")
+      else {
+        const { count, saved } = session.prune()
+        console.log("清理 " + count + " 项工具结果，约节省 " + saved + " Token")
+      }
+    }
     else if (text === "/clear") {
       if (session.busy) console.log("请先 /cancel")
       else { session.clear(); ui.reset(); console.log("已清空会话") }
     } else if (text.startsWith("/steer ")) {
-      if (session.busy) session.steer(text.slice(7))
+      if (session.compacting) console.log("正在手动压缩，请稍后再发送")
+      else if (session.busy) session.steer(text.slice(7))
       else console.log("当前没有任务")
     } else if (text && !single) { submit(text); return }
     if (interactive && !session.busy) input.prompt()
