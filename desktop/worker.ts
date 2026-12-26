@@ -2,10 +2,11 @@ import { join } from "node:path"
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { spawn, type IPty } from "node-pty"
-import { RunLog } from "./logs"
-import { Agent } from "./agent"
-import { Library } from "./library"
-import { example, inspect } from "./project"
+import { waitForStops } from "../src/tools/command/background"
+import { RunLog } from "./agent/logs"
+import { Agent } from "./agent/agent"
+import { Library } from "./agent/library"
+import { example, inspect } from "./agent/project"
 import type { Input, Result, Thread } from "./protocol"
 
 const port = process.parentPort
@@ -70,6 +71,8 @@ async function handle(input: Input) {
     if (input.type === "detach") return
     for (const agent of agents.values()) agent.stop()
     await Promise.allSettled(tasks)
+    for (const agent of agents.values()) agent.dispose()
+    await waitForStops()
     library.close()
     process.exit(0)
   }
@@ -87,6 +90,7 @@ async function handle(input: Input) {
   if (input.type === "configure") {
     if (!input.initial || !configured) {
       await library.configure(input.config, input.activate, input.invalid)
+      for (const agent of agents.values()) agent.dispose()
       agents.clear()
       configured = true
     }
@@ -106,6 +110,8 @@ async function handle(input: Input) {
     if (input.type === "select") library.select(id)
     if (input.type === "new") library.open(chat.root, true)
     if (input.type === "delete") {
+      if (chat.status !== "idle") throw Error("请先停止当前任务")
+      agents.get(id)?.dispose()
       library.remove(id)
       agents.delete(id)
       terminal(chat, { type: "terminal", action: "close", id })
@@ -124,6 +130,7 @@ async function handle(input: Input) {
         chat.providerId = input.providerId
         chat.model = input.model
       }
+      agents.get(id)?.dispose()
       agents.delete(id)
       library.persist(chat)
     }
@@ -134,7 +141,7 @@ async function handle(input: Input) {
         throw Error("请在可写模式下为新任务设置验收")
       }
       let agent = agents.get(id)
-      if (!agent) agents.set(id, agent = new Agent(chat, publish, source, library.agent.maxSteps, new RunLog(library.logs, id)))
+      if (!agent) agents.set(id, agent = new Agent(chat, publish, source, library.agent, new RunLog(library.logs, id), library.search))
       const running = chat.status !== "idle"
       const task = agent.run(input.text, input.check)
       if (running) await task
@@ -144,6 +151,7 @@ async function handle(input: Input) {
       }
       return
     }
+    if (input.type === "stopProcess") await agents.get(id)?.stopProcess(input.processId)
     if (input.type === "cancel") agents.get(id)?.stop()
     if (input.type === "reply") agents.get(id)?.respond(input.token, input.answer)
   }

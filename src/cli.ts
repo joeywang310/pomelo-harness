@@ -1,52 +1,25 @@
 import { createInterface } from "node:readline"
 import { realpath } from "node:fs/promises"
-import { parseArgs } from "node:util"
-import { connect, codingPrompt, Session, workspace, shell } from "./index"
-import { display, terminal } from "./terminal"
-
-const help = `Pomelo 0.2.0 · npm start -- [选项]
-  --cwd <目录>          指定项目工作目录
-  -p, --prompt <任务>   执行单个任务后退出
-  --write              免确认写入工作目录
-  --allow-shell        免确认运行任意命令，无沙箱
-  --full-access        完全权限，免确认写入、访问外部路径和执行命令
-  --read-only          仅注册只读工具和计划，禁用命令与外部路径
-  --max-steps <次数>    每项任务的模型调用上限，默认 32
-  --check <命令>        在交付前运行指定验收命令，失败时反馈给模型
-  -h, --help           显示帮助
-
-/tools  工具列表   /plan  进度   /clear  清空会话   /cancel  取消
-/steer <补充指令>  插入当前任务    /exit  退出
-普通输入按顺序排队。授权时输入 y 仅同意本次操作，回车拒绝。`
+import { options, help } from "./cli/options"
+import { connect, codingPrompt, Session, workspace, shell, tavily, clip, captureLimit } from "./index"
+import { display, terminal } from "./cli/terminal"
 
 /**
  * 程序入口。先确定工作目录和权限，再把工具表交给模型和 Session。
- * 这里负责把终端输入接到会话上，下一步是否需要请求模型由 runtime.ts 决定。
+ * 这里负责把终端输入接到会话上，下一步是否需要请求模型由 runtime/session.ts 决定。
  */
 async function main() {
-  const { values } = parseArgs({ options: {
-    cwd: { type: "string" },
-    prompt: { type: "string", short: "p" },
-    check: { type: "string" },
-    help: { type: "boolean", short: "h" },
-    write: { type: "boolean" },
-    "read-only": { type: "boolean" },
-    "allow-shell": { type: "boolean" },
-    "full-access": { type: "boolean" },
-    "max-steps": { type: "string" }
-  } })
-  if (values.help) return console.log(help)
-  const readonly = values["read-only"]
-  const full = values["full-access"]
-  if (readonly && (full || values.write || values["allow-shell"] || values.check)) throw Error("--read-only 不能与写入或命令选项组合")
-  const maxSteps = Number(values["max-steps"] ?? 32)
-  if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) throw Error("--max-steps 需要正整数")
+  const opts = options()
+  if (!opts) return
+  const { values, readonly, full, maxSteps, concurrency, limits, price } = opts
   const root = values.cwd ?? process.cwd()
   const cwd = await realpath(root)
   const interactive = !!(process.stdin.isTTY && process.stdout.isTTY)
   const ui = terminal()
   // 管道没有人回答问题，只有显式授权的能力可用。完全权限仍走工具本身的路径和冲突校验。
   const tools = await workspace(root, {
+    web: full || values["allow-web"],
+    search: process.env.TAVILY_API_KEY?.trim() ? tavily(process.env.TAVILY_API_KEY.trim()) : undefined,
     write: values.write, shell: values["allow-shell"],
     approve: full ? async () => true : interactive && !readonly ? ui.approve : undefined,
     ask: interactive && !readonly ? ui.ask : undefined
@@ -55,7 +28,8 @@ async function main() {
   let failedChecks = 0
   const checkCommand = values.check
   const session = new Session({
-    tools, model, maxSteps,
+    tools, model, maxSteps, limits, price, concurrency, review: values.review,
+    extend: interactive ? (target, signal) => ui.approve({ action: "budget", target }, signal) : undefined,
     emit(event) {
       if (event.type === "step" && event.number === 1) failedChecks = 0
       ui.emit(event)
@@ -65,20 +39,20 @@ async function main() {
     check: checkCommand ? async (_, signal) => {
       console.error("验收 ·", display(checkCommand))
       try {
-        await shell(checkCommand, cwd, signal, 120_000)
+        await shell(checkCommand, cwd, signal, 120_000, captureLimit)
         console.error("验收通过 ✓")
       } catch (error) {
         signal.throwIfAborted()
-        if (++failedChecks >= 3) throw Error("验收连续失败三次 · " + String(error))
+        if (++failedChecks >= 3) throw Error("验收连续失败三次 · " + clip(String(error)))
         return checkCommand + "\n" + String(error)
       }
     } : undefined
   }, codingPrompt(cwd, interactive && !readonly))
 
-  console.error("Pomelo 0.2.0 ·", label, "·", display(cwd))
+  console.error("Pomelo 0.5.0 ·", label, "·", display(cwd))
   console.error([...tools.keys()].join(", "))
   if (interactive) console.error("/help 查看帮助 · /tools 工具列表 · /exit 退出")
-  if (full) console.error("完全权限 · 外部路径、写入和任意命令均免确认")
+  if (full) console.error("完全权限 · 联网、外部路径、写入和任意命令均免确认")
   else if (values["allow-shell"]) console.error("注意：Shell 可免确认执行任意命令")
   const single = values.prompt !== undefined
   // 初始化完成后才开始读取 stdin，避免加载配置时丢掉管道已经送来的第一行。
@@ -93,12 +67,21 @@ async function main() {
       if (!interactive || single) process.exitCode = 1
     }).finally(() => {
       if (single) input.close()
+      if (!queued && closed) session.dispose()
       else if (!queued && !closed && interactive) input.prompt()
     })
   }
   input.setPrompt("> ")
   // 管道读到 EOF 时任务可能刚开始，需要让它继续执行。交互终端关闭则取消当前任务。
-  input.on("close", () => { closed = true; if (interactive) session.cancel() })
+  input.on("close", () => {
+    closed = true
+    if (interactive) session.cancel()
+    if (!session.busy) session.dispose()
+  })
+  // 管道模式可能没有 readline 的 SIGINT 事件。先清理会话拥有的进程组再退出。
+  const shutdown = () => { session.dispose(); input.close(); process.exitCode = 130 }
+  process.once("SIGINT", shutdown)
+  process.once("SIGTERM", shutdown)
   input.on("SIGINT", () => session.busy ? session.cancel() : input.close())
   input.on("line", line => {
     if (closed) return
@@ -110,6 +93,13 @@ async function main() {
     // 斜杠开头的内容也可能是绝对路径，只有下面明确列出的命令才由终端拦截。
     if (text === "/help") console.log(help)
     else if (text === "/tools") for (const [name, tool] of tools) console.log(name, "·", tool.description)
+    else if (text === "/processes" || text.startsWith("/stop ")) {
+      const list = text === "/processes"
+      const command = tools.get(list ? "process_list" : "process_stop")
+      if (!command) console.log("此模式没有后台进程")
+      else command.run(list ? {} : { process_id: text.slice(6).trim() }, AbortSignal.timeout(2000))
+        .then(output => console.log(display(output))).catch(error => console.error(display(String(error))))
+    }
     else if (text === "/plan") console.log(ui.plan)
     else if (text === "/clear") {
       if (session.busy) console.log("请先 /cancel")

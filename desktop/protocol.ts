@@ -1,6 +1,7 @@
 import { z } from "zod"
+import type { Stats } from "../src/runtime/budget/meter"
 import type { Request } from "../src"
-import { permission, settingsCommand, type ProviderCard, type Preset, type Config } from "./providers"
+import { permission, settingsCommand, type ProviderCard, type Preset, type Config } from "./settings/providers"
 
 // 跨进程只传普通数据。UI 能引用会话 ID，工作目录由主进程的原生选择框决定。
 const id = z.string().uuid()
@@ -17,6 +18,7 @@ export const command = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("rename"), id, text: text.max(100) }),
   z.strictObject({ type: z.literal("send"), id, text, check: text.max(4096).optional() }),
   z.strictObject({ type: z.literal("cancel"), id }),
+  z.strictObject({ type: z.literal("stopProcess"), id, processId: id }),
   z.strictObject({ type: z.literal("reply"), id, token: id, answer: z.union([text, z.boolean()]) }),
   z.strictObject({ type: z.literal("mode"), id, mode: permission }),
   z.strictObject({ type: z.literal("model"), id, providerId: text.max(64), model: text.max(200) }),
@@ -31,7 +33,7 @@ export type Input = Command | { type: "folder"; root: string } | { type: "shutdo
   | { type: "tryManual"; command: Extract<Command, { type: "save" | "terminal" }> }
   | { type: "checkSettings" } | { type: "configure"; config: Config; activate?: string; initial?: boolean; invalid?: boolean }
 export type Entry =
-  | { type: "user" | "assistant" | "note" | "error"; text: string }
+  | { type: "user" | "assistant" | "note" | "error" | "warning"; text: string }
   | { type: "tool"; name: string; label: string; output: string; state: "active" | "success" | "error"; diff?: string }
 export type Pending = { token: string; request: Request | { action: "ask"; question: string } }
 
@@ -43,6 +45,8 @@ export interface Thread {
   mode: Preset["mode"]
   model: string
   providerId?: string
+  stats?: Stats
+  running?: { id: string; command: string; tty: boolean }[]
   entries: Entry[]
   plan: string
   step: number
@@ -55,6 +59,7 @@ export interface View {
   providers: ProviderCard[]
   defaultId: string
   activeId: string
+  search: { ready: boolean; auth?: "session" | "saved" | "off" }
   agent: Preset
   warning?: string
 }

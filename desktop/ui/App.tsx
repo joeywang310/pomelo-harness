@@ -4,14 +4,14 @@ import { lazy, Suspense, useEffect } from "react"
 import { ChevronRight, FolderOpen, PanelLeft, PanelRight, SquareTerminal, X, ArrowUpRight, CircleAlert, Leaf, Activity } from "lucide-react"
 import { useUI, set, send, nameOf, draft } from "./store"
 import { Sidebar, Dialogs } from "./Sidebar"
-import { Chat } from "./Chat"
-import { Project } from "./Project"
+import { Chat } from "./chat/Chat"
+import { Project } from "./project/Project"
 import "./base.css"
-import "./chat.css"
-import "./project.css"
+import "./chat/chat.css"
+import "./project/project.css"
 
-const Editor = lazy(() => import("./Editor"))
-const Console = lazy(() => import("./Console"))
+const Editor = lazy(() => import("./project/Editor"))
+const Console = lazy(() => import("./project/Console"))
 
 function Welcome() {
   async function tryExample() {

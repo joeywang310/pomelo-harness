@@ -1,5 +1,5 @@
 @import "tailwindcss";
-@source "./*.tsx";
+@source "./**/*.tsx";
 
 :root {
   font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;

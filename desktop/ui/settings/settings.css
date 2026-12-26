@@ -1,0 +1,92 @@
+/* 设置窗口固定标题和导航，右侧内容单独滚动。短窗口仍可随时取消或保存。 */
+.settings-overlay {background:#171a2244;backdrop-filter:none}
+.settings {
+  --rule:color-mix(in srgb,var(--ink) 13%,transparent);
+  --wash:color-mix(in srgb,var(--ink) 4%,var(--paper));
+  --description:color-mix(in srgb,var(--ink) 54%,var(--paper));
+  background:var(--paper);color:var(--ink);box-shadow:0 20px 80px #11182724,0 0 0 1px #1519231c;
+  position:fixed;z-index:30;left:50%;top:50%;transform:translate(-50%,-50%);outline:none;
+  display:grid;grid-template-columns:212px minmax(0,1fr);grid-template-rows:58px minmax(0,1fr);
+  width:min(864px,95vw);height:min(728px,91vh);border-radius:23px;overflow:hidden
+}
+.settings header {grid-column:1/-1;display:flex;align-items:center;padding:12px 15px 0 24px;gap:9px}
+.settings header h2,.settings-page h2 {font-size:16px;line-height:1.5;font-weight:600}
+.settings .secondary,.settings .primary {padding:5px 11px;min-height:30px;font-size:12.5px;border-radius:8px;box-shadow:none}
+.settings .secondary {border-color:var(--rule)}
+.settings .icon {color:var(--ink)}
+.settings .toast {position:absolute;bottom:16px;max-width:65%;left:18px;transform:none;font-size:12px}
+.settings .icon:hover,.settings-nav button:hover,.settings .back:hover {background:var(--hover)}
+.settings-nav {padding:8px 0 0 12px}
+.settings-nav button {display:flex;width:100%;justify-content:flex-start;gap:10px;padding:10px 13px;margin-bottom:4px;font-size:14px;border-radius:10px}
+.settings-nav button[aria-pressed=true] {background:color-mix(in srgb,var(--ink) 7%,var(--paper));font-weight:500}
+.settings-page {overflow-y:auto;padding:0 24px 26px 34px;min-width:0;scrollbar-gutter:stable}
+.settings-page h3 {font-weight:550;margin:23px 0 9px}
+.settings-page p,.settings-page small {font-size:13px;color:var(--description);line-height:1.6}
+.settings-page .intro {font-size:14px;margin:5px 0 24px}
+.settings-page .switch-hint {margin-top:12px}
+.settings-page .reload,.agent-preset p {margin-top:12px}
+.settings-page .back {gap:4px;color:var(--secondary);font-size:12px;margin:0 0 7px -4px;padding:2px 5px}
+.settings-page .back svg {width:14px}
+.provider-row {display:flex;align-items:center;gap:8px;padding:11px 14px;border:1px solid var(--rule);border-radius:17px;margin-bottom:10px}
+.provider-row b {font-weight:500;font-size:14.5px}
+.provider-row small {white-space:nowrap;font-size:12px}
+.provider-row i {flex:none;width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.provider-row i.ready {background:#22c55e}
+.add-provider {width:100%;height:45px;border:1px dashed var(--rule);border-radius:17px;margin-top:14px;gap:6px}
+.add-provider:hover {background:var(--wash);border-color:var(--muted)}
+.settings-page:has(.provider-form) {display:flex;flex-direction:column;align-items:flex-start;overflow:hidden;padding-bottom:18px}
+.provider-form {display:flex;flex-direction:column;min-height:0;width:100%;margin-top:12px;border-radius:17px;background:var(--wash)}
+.provider-form fieldset {padding:14px 16px 15px;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain}
+.provider-form .segments {display:inline-flex;background:color-mix(in srgb,var(--ink) 6%,var(--wash));border-radius:10px;padding:4px}
+.segments button {font-size:13px;font-weight:500;padding:5px 15px;color:var(--secondary)}
+.segments button[aria-pressed=true] {background:var(--paper);color:var(--ink);box-shadow:0 0 0 1px var(--rule),0 1px 10px #15151e0c}
+.provider-form fieldset>p {margin:9px 0 0;font-size:12.5px}
+.provider-form .fields {display:grid;grid-template-columns:1fr 1fr;column-gap:12px}
+.provider-form label {display:block;font-size:12.5px;color:var(--secondary);font-weight:500;min-width:0;margin-top:15px}
+.provider-form .field,.provider-form .pick select {
+  display:block;background:var(--paper);border:1px solid var(--rule);width:100%;height:34px;outline:none;
+  color:var(--ink);border-radius:10px;padding:5px 10px;font-size:14px;font-weight:400
+}
+.provider-form label .field,.provider-form .pick {margin-top:5px}
+.provider-form .field:focus,.provider-form .pick select:focus {border-color:var(--accent);box-shadow:0 0 0 2px var(--soft)}
+.provider-form .field::placeholder {color:var(--description)}
+.provider-form .pick {display:block;position:relative}
+.provider-form .pick select {appearance:none;padding-right:24px;cursor:pointer}
+.provider-form .pick svg {position:absolute;right:8px;top:9px;pointer-events:none;color:var(--muted)}
+.provider-form small {font-size:12px;display:block;margin-top:6px;font-weight:400;overflow-wrap:anywhere}
+.key-options {display:flex;align-items:center;gap:17px}
+.key-options label {display:flex;gap:6px;align-items:center;font-weight:400;font-size:12px;cursor:pointer;margin-top:9px}
+.key-options input {accent-color:var(--ink)}
+.model-heading {display:flex;align-items:center;border-top:1px solid var(--rule);padding:13px 0 12px;margin-top:15px;font-size:13px}
+.model-line {display:flex;align-items:center;gap:6px;margin-bottom:7px}
+.model-line input {font-family:Menlo,monospace;font-size:12px!important}
+.catalog {overflow:auto;max-height:140px;border:1px solid var(--rule);background:var(--paper);margin-bottom:10px;border-radius:11px;padding:5px}
+.catalog button {padding:6px 8px;display:flex;justify-content:space-between;width:100%;font-size:13px}
+.catalog button:hover {background:var(--hover)}
+.catalog button[aria-pressed=true] {color:var(--ok)}
+.provider-form footer {border-top:1px solid var(--rule);padding:12px 16px}
+.provider-form footer .actions {margin:0}
+.provider-form footer small {margin:0 0 0 5px}
+.provider-form footer p {margin-bottom:8px}
+.provider-form [role=alert] {color:var(--bad)}
+.provider-form .actions .danger {font-size:12px;padding:6px}
+.provider-form .actions .danger:hover {background:var(--hover)}
+.menu [role=group]>div:not([role]) {padding:7px 10px 4px;font-size:12px;color:var(--muted)}
+.menu [role=menuitem] {max-width:430px;overflow-wrap:anywhere}
+.controls .chip .truncate {max-width:min(23vw,190px)}
+@media (max-width:960px) {
+  .settings {grid-template-columns:178px minmax(0,1fr)}
+  .settings-page {padding-left:20px;padding-right:15px}
+  .controls .chip .truncate {max-width:110px}
+}
+
+.budget-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
+.budget-grid.rates,.search-key {margin-top:16px}
+.agent-preset label {display:block;font-size:13px}
+.agent-preset .field {margin-top:5px;padding:8px 10px;min-width:0;font-size:13px}
+.agent-preset select {overflow:hidden;text-overflow:ellipsis}
+.agent-preset .choice {display:flex;align-items:center;gap:6px;margin:14px 0;accent-color:var(--ok)}
+.settings-page:has(.agent-preset) {scroll-padding-bottom:80px;scroll-padding-top:12px}
+.agent-preset footer {position:sticky;bottom:-26px;padding:14px 0;border-top:1px solid var(--rule);background:var(--paper)}
+.agent-preset footer button {flex:none}
+.agent-preset .danger {color:var(--bad);font-size:12px}

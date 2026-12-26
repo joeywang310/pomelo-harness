@@ -1,0 +1,75 @@
+import { parseArgs } from "node:util"
+import { limitsSchema } from "../runtime/budget/meter"
+import { priceSchema } from "../runtime/budget/usage"
+
+export const help = `Pomelo 0.5.0 · npm start -- [选项]
+  --cwd <目录>          指定项目工作目录
+  -p, --prompt <任务>   执行单个任务后退出
+  --write              免确认写入工作目录
+  --allow-shell        免确认运行任意命令，无沙箱
+  --full-access        完全权限，免确认联网、写入、访问外部路径和执行命令
+  --read-only          仅注册只读工具和计划，禁用命令与外部路径
+  --max-steps <次数>    每项任务的模型调用上限，默认 32
+  --allow-web          免确认访问公网，TAVILY_API_KEY 启用搜索
+  --concurrency <次数>  只读工具并发上限，默认 4，范围 1～16
+  --max-tokens <数量>   每项任务累计输入和输出 Token 上限
+  --max-cost <美元>     每项任务预估模型费用上限，需配置单价
+  --price-input / --price-output <美元>  每百万 Token 输入和输出单价
+  --price-cache-read / --price-cache-write <美元>  可选缓存单价
+  --max-tools <次数>    工具调用上限
+  --max-time-ms <毫秒>  每项任务最长时长，含等待确认
+  --review             对复杂任务附加一次模型复核（消耗请求额度）
+  --check <命令>        在交付前运行指定验收命令，失败时反馈给模型
+  -h, --help           显示帮助
+
+/processes  后台进程   /stop <进程 ID>  停止后台命令
+/tools  工具列表   /plan  进度   /clear  清空会话   /cancel  取消
+/steer <补充指令>  插入当前任务    /exit  退出
+普通输入按顺序排队。授权时输入 y 仅同意本次操作，回车拒绝。`
+
+export function options() {
+  const { values } = parseArgs({ options: {
+    cwd: { type: "string" },
+    prompt: { type: "string", short: "p" },
+    check: { type: "string" },
+    help: { type: "boolean", short: "h" },
+    write: { type: "boolean" },
+    "read-only": { type: "boolean" },
+    "allow-shell": { type: "boolean" },
+    "full-access": { type: "boolean" },
+    "allow-web": { type: "boolean" },
+    review: { type: "boolean" },
+    concurrency: { type: "string" },
+    "max-tokens": { type: "string" },
+    "max-tools": { type: "string" },
+    "max-time-ms": { type: "string" },
+    "max-cost": { type: "string" },
+    "price-input": { type: "string" },
+    "price-output": { type: "string" },
+    "price-cache-read": { type: "string" },
+    "price-cache-write": { type: "string" },
+    "max-steps": { type: "string" }
+  } })
+  if (values.help) return console.log(help)
+  const readonly = values["read-only"]
+  const full = values["full-access"]
+  if (readonly && (full || values.write || values["allow-shell"] || values["allow-web"] || values.check)) throw Error("--read-only 不能与写入、联网或命令选项组合")
+  const maxSteps = Number(values["max-steps"] ?? 32)
+  if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) throw Error("--max-steps 需要正整数")
+  const concurrency = Number(values.concurrency ?? 4)
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw Error("--concurrency 需要 1～16 的整数")
+  const number = (v?: string) => v === undefined ? undefined : v.trim() ? Number(v) : NaN
+  const limits = limitsSchema.safeParse({
+    maxTokens: number(values["max-tokens"]), maxCostUSD: number(values["max-cost"]),
+    maxToolCalls: number(values["max-tools"]), maxDurationMs: number(values["max-time-ms"])
+  })
+  if (!limits.success) throw Error("预算需要正数，Token、工具次数和毫秒数须为整数，最长 24 小时。")
+  const rates = {
+    input: number(values["price-input"]), output: number(values["price-output"]),
+    cacheRead: number(values["price-cache-read"]), cacheWrite: number(values["price-cache-write"])
+  }
+  const priced = Object.values(rates).some(value => value !== undefined)
+  const price = priceSchema.safeParse(rates)
+  if ((priced || limits.data.maxCostUSD) && !price.success) throw Error("请同时填写非负单价 --price-input 和 --price-output")
+  return { values, readonly, full, maxSteps, concurrency, limits: limits.data, price: price.data }
+}

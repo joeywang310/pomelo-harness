@@ -4,7 +4,7 @@ import * as Menu from "@radix-ui/react-dropdown-menu"
 import { PanelLeft, PenSquare, Search, FolderPlus, ChevronDown, Folder, Settings2, Plus, Ellipsis, X,
   Trash2, Pencil, Check, MessageSquare } from "lucide-react"
 import { nameOf, send, set, useUI } from "./store"
-import { Settings } from "./Settings"
+import { Settings } from "./settings/Settings"
 import mark from "../../assets/mark.svg"
 
 function age(updated: number) {

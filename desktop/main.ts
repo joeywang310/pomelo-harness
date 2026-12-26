@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { mkdirSync } from "node:fs"
 import { command, type Input, type Result } from "./protocol"
-import { Settings } from "./settings"
+import { Settings } from "./settings/settings"
 
 app.setName("Pomelo")
 const testHome = process.env.POMELO_TEST_HOME

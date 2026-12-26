@@ -3,9 +3,9 @@ import type { View, Command } from "../protocol"
 
 export type Tab = "files" | "changes" | "plan" | "logs"
 export const modes = {
-  ask: { label: "逐次确认", hint: "写入和命令需批准" },
+  ask: { label: "逐次确认", hint: "写入、联网和命令需批准" },
   read: { label: "只读", hint: "禁用写入和命令" },
-  full: { label: "完全权限", hint: "免确认执行命令和访问外部路径" }
+  full: { label: "完全权限", hint: "免确认执行命令、联网和访问外部路径" }
 }
 export const modeKeys = Object.keys(modes) as (keyof typeof modes)[]
 type Modal = "settings" | "search" | "rename" | "delete" | "files"

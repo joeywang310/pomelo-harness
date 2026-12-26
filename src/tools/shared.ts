@@ -1,46 +1,63 @@
 import { z } from "zod"
-import type { Tool } from "../model"
+import type { Tool, TrackCommand } from "../providers/model"
 
 // 同一份 Zod 定义既用于生成发给模型的参数说明，也负责执行前校验。
 // 只有 input.parse 成功后，具体工具才会收到已校验且有类型的参数。
 export function tool<S extends z.ZodObject>(
   description: string, input: S,
-  run: (args: z.infer<S>, signal: AbortSignal) => Promise<string>
+  run: (args: z.infer<S>, signal: AbortSignal, track?: TrackCommand) => Promise<string>
 ): Tool {
-  return { description, input, run: (args, signal) => run(input.parse(args), signal) }
+  return { description, input, run: (args, signal, track) => run(input.parse(args), signal, track) }
 }
 
 export const path = z.string().min(1).max(4096)
 export const offset = z.number().int().positive().optional().describe("First result to return, starting at 1")
 export const limit = z.number().int().min(1).max(500).optional().describe("Maximum number of results")
 
+// 采集上限以 UTF-16 字符单元计，和后续按 Token 估算的模型输入上限分开。
+export const captureLimit = 2 * 1024 * 1024
+
 export function clip(text: string, max = 14_000) {
   // 大段构建日志的开头常有报错位置，结尾常有失败摘要，所以两端都保留。
   if (text.length <= max) return text
-  const side = Math.floor((max - 32) / 2)
-  return text.slice(0, side) + "\n… [output truncated] …\n" + text.slice(-side)
+  const marker = "\n… [output truncated] …\n"
+  const side = Math.floor((max - marker.length) / 2)
+  if (side < 1) return text.slice(0, Math.max(0, max))
+  // 尽量不在 Unicode 代理对中间切断。
+  const head = /[\uD800-\uDBFF]/.test(text[side - 1]) ? side - 1 : side
+  const tail = /[\uDC00-\uDFFF]/.test(text[text.length - side]) ? side - 1 : side
+  return text.slice(0, head) + marker + text.slice(text.length - tail)
 }
 
 export type Request =
   | { action: "read" | "list" | "search"; target: string }
-  | { action: "write"; target: string; diff: string }
-  | { action: "shell"; target: string; command: string; timeout: number; check?: boolean }
+  | { action: "write"; target: string; diff: string; batch?: boolean }
+  | { action: "web"; target: string; provider?: string }
+  | { action: "stdin"; target: string; input: string; eof: boolean; processId: string }
+  | { action: "budget"; target: string }
+  | { action: "shell"; background?: boolean; tty?: boolean; target: string; command: string; timeout: number; check?: boolean }
 
 /**
  * write 只允许工作区内的文件免确认写入。shell 允许执行任意命令，拥有宿主进程的权限。
- * 两个开关都没开时，交互端仍可提供 approve 回调逐次询问，具体工具决定何时调用。
+ * web 控制免确认的公网访问，search 提供搜索实现。未开启的权限由交互端提供 approve 逐次询问。
  */
 export interface Policy {
+  onProcesses?: (running: { id: string; command: string; tty: boolean }[]) => void
+  web?: boolean
+  search?: import("./web/search").SearchProvider
   write?: boolean
   shell?: boolean
   approve?: (request: Request, signal: AbortSignal) => Promise<boolean>
   ask?: (question: string, signal: AbortSignal) => Promise<string>
 }
 
+// 用错误类型区分用户拒绝和命令失败。日志里出现相同的英文提示不能改变交付判定。
+export class ApprovalDenied extends Error {}
+
 export async function authorize(policy: Policy, request: Request, signal: AbortSignal) {
   signal.throwIfAborted()
-  if (!policy.approve) throw Error("Access outside this workspace is disabled. Start with --cwd to select the project.")
-  if (!await policy.approve(request, signal)) throw Error("User denied access. Do not retry or bypass.")
+  if (!policy.approve) throw new ApprovalDenied("Access outside this workspace is disabled. Start with --cwd to select the project.")
+  if (!await policy.approve(request, signal)) throw new ApprovalDenied("User denied access. Do not retry or bypass.")
   // 等待用户的过程中可能已经取消任务。即使刚刚获得同意也不能继续执行。
   signal.throwIfAborted()
 }

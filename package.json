@@ -1,29 +1,31 @@
 {
   "name": "pomelo-harness",
-  "version": "0.2.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "demo": "bun src/demo.ts",
+    "demo": "bun src/examples/demo.ts",
     "start": "bun src/cli.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "demo:offline": "bun src/offline.ts",
-    "demo:files": "bun src/demo-files.ts",
+    "demo:offline": "bun src/examples/offline.ts",
+    "demo:files": "bun src/examples/demo-files.ts",
     "postinstall": "node scripts/prepare.mjs",
     "desktop": "electron-vite dev",
     "build": "electron-vite build",
     "desktop:preview": "electron-vite preview",
     "pack:mac": "install-electron && npm run build && electron-builder --config electron-builder.yml --mac dir --arm64",
-    "test:desktop": "npm run build && node scripts/desktop-test.mjs && node scripts/provider-test.mjs && node scripts/log-test.mjs",
-    "test:desktop:live": "npm run build && node scripts/live-desktop.mjs"
+    "test:desktop": "npm run build && node scripts/desktop/desktop-test.mjs && node scripts/desktop/provider-test.mjs && node scripts/desktop/log-test.mjs && node scripts/desktop/runtime-test.mjs",
+    "test:desktop:live": "npm run build && node scripts/desktop/live-desktop.mjs"
   },
   "dependencies": {
     "@vscode/ripgrep": "^1.18.0",
     "diff": "^10.0.1",
     "node-pty": "^1.1.0",
     "picomatch": "^4.0.7",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "htmlparser2": "^10.1.0",
+    "ipaddr.js": "^2.5.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
