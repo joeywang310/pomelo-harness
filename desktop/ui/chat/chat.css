@@ -123,3 +123,24 @@ pre.patch {padding:7px 0;max-height:23vh}
 .turn-dialog p {line-height:1.75}
 .turn-dialog .actions {justify-content:end;margin-top:20px}
 .turn-dialog .destructive {background:#b84239}
+
+.task-link {flex:none;font-size:12px;padding:4px 7px;gap:5px;color:var(--muted)}
+.task-link:hover {background:var(--hover);color:var(--ink)}
+.task-link.marked {color:var(--accent);background:var(--soft)}
+.turn-question.excluded .user {opacity:.6}
+.dialog.review-sheet {width:min(730px,92vw);padding:26px 30px;overflow-wrap:anywhere}
+.review-sheet fieldset {min-width:0}
+.review-switch {display:flex;gap:4px;border-bottom:1px solid var(--line);margin:-6px 0 15px}
+.review-switch button {border-radius:0;color:var(--muted);padding:8px 12px;border-bottom:2px solid transparent}
+.review-switch button[aria-pressed=true] {border-bottom-color:var(--accent);color:var(--ink);font-weight:550}
+.review-sheet blockquote,.review-sheet pre {background:var(--panel);border-radius:9px;padding:12px 14px;white-space:pre-wrap;overflow:auto;max-height:26vh;user-select:text}
+.review-sheet pre {font-size:12px}
+.review-sheet section,.review-sheet details {margin-top:10px}
+.review-sheet summary {cursor:pointer;padding:6px 0}
+.review-sheet textarea {min-height:76px;resize:vertical}
+.review-sheet .revision {display:flex;justify-content:flex-start;width:100%;padding:8px;text-align:left}
+.revision:hover,.revision[aria-pressed=true] {background:var(--panel)}
+.revision span,.revision small {color:var(--muted);flex:none}
+.revision small {margin-left:auto}
+.review-sheet .actions>span {flex:1;color:var(--muted)}
+.titlebar .task-link {-webkit-app-region:no-drag}

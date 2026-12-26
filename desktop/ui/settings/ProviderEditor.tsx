@@ -36,7 +36,7 @@ export function ProviderEditor({ initial, back }: Props) {
     setForm({ ...form, ...patch })
   }
 
-  async function submit(action: "list" | "save" | "remove" | "test", index = -1) {
+  async function submit(action: "list" | "save" | "remove" | "test", index = -1, tools = false) {
     if (loading) return
     if (action === "remove" && !confirm) { ask(true); return }
     lock(action === "test" ? "test"+index : action)
@@ -59,7 +59,7 @@ export function ProviderEditor({ initial, back }: Props) {
           const model = models[index].trim()
           if (!model || /\s/.test(model)) throw Error("请填写有效的模型 ID")
           const ms = await window.pomelo.send({ type: "settings", input: {
-            action, connection, key, model, editing: !!initial, anonymous: auth === "none"
+            action, connection, key, model, tools, editing: !!initial, anonymous: auth === "none"
           } })
           setResult(model + " 测试成功 · " + ms)
           return
@@ -134,6 +134,7 @@ export function ProviderEditor({ initial, back }: Props) {
           change({ models: models.includes(m) ? models.filter(s => m !== s) : [...models.filter(Boolean), m] })}>
           <span className="truncate">{m}</span>{models.includes(m) ? <Check/> : <Plus/>}</button>)}
       </div>}
+      <small>工具检测会发送最多两次合成请求，可能计费。不会访问项目文件。</small>
       {models.map((model, i) => <div className="model-line" key={i}>
         <input className="field" value={model} placeholder="输入模型 ID" aria-label={"模型 ID " + (i+1)}
           autoFocus={!model} maxLength={200} onChange={e => change({ models: models.with(i, e.target.value) })}/>
@@ -141,6 +142,8 @@ export function ProviderEditor({ initial, back }: Props) {
           title="发送一次简短请求，可能产生费用" onClick={() => submit("test", i)}>
           {loading === "test"+i ? <><LoaderCircle className="spin"/>测试中</> : "测试"}
         </button>
+        <button type="button" className="secondary" disabled={!model.trim() || !base.trim() || (!typed && !reuse && auth !== "none")}
+          onClick={() => submit("test",i,true)}>工具检测</button>
         <button type="button" className="icon" title="移除模型" onClick={() => change({models: models.filter((_, j) => j !== i)})}><X/></button>
       </div>)}
       <button type="button" className="secondary" disabled={models.length >= 500}

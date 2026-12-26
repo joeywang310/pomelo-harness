@@ -36,6 +36,8 @@ export interface Meter {
 }
 
 export class TaskMeter implements Meter {
+  // 在窗口和模型上限生效前记录任务本身可支付的输出。
+  taskAvailable?: number
   private estimatedInput = 0
   private readonly stats: Stats
   private readonly base: Limits
@@ -124,6 +126,7 @@ export class TaskMeter implements Meter {
         available = Math.min(available, Math.max(1, Math.floor(remaining / output)))
       }
     }
+    this.taskAvailable = available
     if (capacity !== undefined && capacity <= (request?.maxOutput ?? outputCap)) available = Math.min(available, capacity)
     return Number.isFinite(available) ? available : undefined
   }

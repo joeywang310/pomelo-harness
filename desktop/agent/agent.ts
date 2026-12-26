@@ -20,6 +20,7 @@ export class Agent {
   private session?: Session
   private answer?: (value: Response) => void
   private stopped = false
+  private turn = ""
   private checkCommand?: string
   private failedChecks = 0
   private active = new Map<string | undefined, Extract<Entry, { type: "tool" }>>()
@@ -44,6 +45,7 @@ export class Agent {
     const selected = this.source.choices.includes(c.model) ? c.model : undefined
     const chosen = selected || this.source.choices[0]
     const turnId = this.log.start(manual ? "手动压缩上下文" : text, this.source.name, chosen, c.mode, this.preset.maxSteps, check)
+    this.turn = turnId
     this.checkCommand = check
     this.failedChecks = 0
     if (!manual && !c.entries.length && c.title === "新会话") {
@@ -66,6 +68,7 @@ export class Agent {
         // 重启或切换模型后，用历史中已完成的问答恢复上下文。失败的请求和审批不能重放。
         const previous = previousTurns(manual ? c.entries : c.entries.slice(0,-1))
         const tools = this.tools = await workspace(c.root, c.mode === "read" ? {} : {
+          journal: changes => this.library.changes.begin(c, this.turn, changes),
           search: this.search, web: c.mode === "full",
           onProcesses: running => { c.running = running; this.notify(c) },
           approve: async (request, signal) => await this.wait(request, signal) === true,
@@ -73,6 +76,7 @@ export class Agent {
         })
         const { model } = await connect(tools, selected, this.source)
         this.session = new Session({
+          decisions: () => c.entries.flatMap(e=>e.type==="user" && e.turnId && e.decision && !e.excluded ? [e.decision] : []),
           context: () => this.library.contexts.budget(c.providerId ?? "@local", chosen),
           seed: this.library.contexts.seed(c.id),
           summaryTarget: target => this.library.summaryTarget(c.providerId ?? "@local",chosen,target),
@@ -246,13 +250,15 @@ export class Agent {
       const path = raw === c.root ? "." : raw.startsWith(c.root + "/") ? raw.slice(c.root.length + 1) : raw
       const label = [args?.pattern, path, args?.command, args?.question, args?.url, args?.query, args?.process_id]
         .filter(v => typeof v === "string" && v.length).join(" · ")
-      const item = { type: "tool", name: event.name, state: "active", label: clip(label, 500), output: "" } as const
+      const item = { type: "tool", name: event.name, state: "active", uncertain: args?.background===true || undefined,
+        label: clip(label, event.name==="acceptance" ? 4096 : 500), output: "" } as const
       this.active.set(event.callId, item)
       c.entries.push(item)
     }
     if (event.type === "tool") {
       const item = this.active.get(event.callId)
       if (!item) return
+      if (event.cancelled || this.stopped) item.uncertain = true
       item.output = event.output
       item.state = event.ok ? "success" : "error"
       if (event.ok && event.name === "update_plan") c.plan = event.output

@@ -19,6 +19,17 @@ export const command = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("select"), id }),
   z.strictObject({ type: z.literal("new"), id }),
   z.strictObject({ type: z.literal("delete"), id }),
+  z.strictObject({ type:z.literal("origin"), id }),
+  z.strictObject({ type:z.literal("isolate"), id, base:z.string().regex(/^[a-f0-9]{40,64}$/), branch:text.max(1024) }),
+  z.strictObject({ type:z.literal("previewMerge"), id }),
+  z.strictObject({ type:z.literal("integrate"), id, revision:z.string().regex(/^[a-f0-9]{64}$/) }),
+  z.strictObject({ type:z.literal("archive"), id, archived:z.boolean() }),
+  z.strictObject({ type:z.literal("turnContext"), id, turnId:id, excluded:z.boolean() }),
+  z.strictObject({ type:z.literal("pin"), id, turnId:id, decision:text.max(1500).optional() }),
+  z.strictObject({ type:z.literal("taskFiles"), id, turnId:id, file:path.optional() }),
+  z.strictObject({ type:z.literal("undoFile"), id, turnId:id, file:path, revision:id }),
+  z.strictObject({ type:z.literal("clearFiles"), id, turnId:id }),
+  z.strictObject({ type:z.literal("resumeDraft"), id, turnId:id }),
   z.strictObject({ type: z.literal("deleteTurn"), id, turnId: id }),
   z.strictObject({ type: z.literal("prune"), id }),
   z.strictObject({ type: z.literal("compact"), id, focus:z.string().trim().max(1000).optional() }),
@@ -49,11 +60,13 @@ export type Input = Command | { type: "folder"; root: string } | { type: "shutdo
   | { type: "tryManual"; command: Extract<Command, { type: "save" | "terminal" }> }
   | { type: "checkSettings" } | { type: "configure"; config: Config; activate?: string; initial?: boolean; invalid?: boolean }
 export type Entry =
-  | { type: "user" | "assistant" | "note" | "error" | "warning"; text: string; turnId?: string }
-  | { type: "tool"; name: string; label: string; output: string; state: "active" | "success" | "error"; diff?: string }
+  | { type: "user" | "assistant" | "note" | "error" | "warning"; text: string; turnId?: string; excluded?: boolean; decision?: string }
+  | { type: "tool"; name: string; label: string; output: string; state: "active" | "success" | "error"; diff?: string; uncertain?:boolean }
 export type Pending = { token: string; request: Request | { action: "ask"; question: string } }
 
 export interface Thread {
+  isolation?: import("./agent/isolation").Isolation
+  archived?: boolean
   streaming?: string
   compressing?: "manual" | "auto"
   contextNotice?: { text:string; error?:boolean }
@@ -79,7 +92,7 @@ export interface View {
   contextSettings: ContextSettings
   windows: Record<string, number>
   chat?: Thread
-  threads: Pick<Thread, "id" | "root" | "title" | "updated" | "status">[]
+  threads: Pick<Thread, "id" | "root" | "title" | "updated" | "status" | "isolation" | "archived">[]
   providers: ProviderCard[]
   defaultId: string
   activeId: string

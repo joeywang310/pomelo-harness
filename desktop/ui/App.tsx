@@ -1,3 +1,4 @@
+import { Isolation } from "./project/Isolation"
 import welcome from "../../assets/welcome.svg"
 import { createRoot } from "react-dom/client"
 import { lazy, Suspense, useEffect } from "react"
@@ -87,6 +88,7 @@ function App() {
         <div className="spacer"/>
         {observing ? <button onClick={() => set({ observing: false })} className="secondary">
           {chat?.pending ? "返回处理请求" : "返回工作区"}</button> : chat && <>
+          <Isolation key={chat.id} chat={chat}/>
           <button className="icon" title="执行日志" aria-pressed={tab === "logs"} onClick={() => set({ tab: tab === "logs" ? undefined : "logs" })}><Activity/></button>
           <button className="icon" aria-pressed={term} disabled={chat.mode === "read"} title="终端 ⌘ `" onClick={() => set({ term: !term, observing: false })}><SquareTerminal/></button>
           <button className="icon" aria-pressed={!!tab} title="项目面板" onClick={() => set({ tab: tab ? undefined : "files" })}><PanelRight/></button>

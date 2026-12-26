@@ -120,7 +120,9 @@ export function Context({ chat, model, draft }: { chat: Thread; model: string; d
     }
   }, [key,custom,providerId,model])
   const typed = draft.trim() ? estimate(JSON.stringify({role:"user",content:draft.trim()})) : 0
-  const used = (chat.context?.tokens ?? 0) + typed
+  const pins = chat.entries.flatMap(e=>e.type==="user" && e.decision && !e.excluded ? [e.decision] : [])
+  const pinned = pins.length ? estimate(JSON.stringify(pins)) : 0
+  const used = (chat.context?.tokens ?? 0) + typed + (chat.context?.restored || chat.context?.messagesOnly ? pinned : 0)
   const ratio = used/limit
   const label = pct(used,limit)
   const origin = custom ? "自定义" : hint ? "模型参考" : "暂按参考值"
@@ -148,6 +150,7 @@ export function Context({ chat, model, draft }: { chat: Thread; model: string; d
           <span>约 {number(used)} / {number(limit)} Token</span>
           <button className="icon" title="设置上下文窗口" aria-expanded={editing} onClick={()=>edit(!editing)}><Settings2/></button></div>
         <p>{model || "未选择模型"} · {origin}{!custom && !hint && "，请核对模型上限"}{typed>0 && " · 含草稿 "+number(typed)}</p>
+        {!!pinned && <p>本会话固定 {pins.length} 项决定，正文约 {pinned} Token。</p>}
         <p>{chat.context?.restored ? "按摘要和完整问答估算，暂不含系统提示和工具定义。" :
           chat.context?.messagesOnly ? "按当前会话消息估算，暂不含工具定义。" :
           chat.context ? "按最近主请求输入与已完成的回答估算。" : "首次请求前仅估算草稿。"}</p>

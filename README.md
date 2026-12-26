@@ -1,6 +1,8 @@
-# Pomelo Harness · V0.9.0
+# Pomelo Harness · V0.12.0
 
 一个用 TypeScript 编写的本地编程 Agent。桌面端用 Electron 和 React，命令行用 Bun，共享同一个 [Agent Loop](src/runtime/session.ts)。
+
+[v0.12 使用与验收](docs/v0.12.md) · [v0.9 开发进度与迭代规划](docs/roadmap.md)
 
 [技术方案与代码审阅路线](docs/design.md) · [上下文管理技术方案与主流 Agent 对照](docs/context-management.md) · [开源 Agent 调度对比与工具差距](docs/agent-comparison.md) · [桌面审批](desktop/agent/agent.ts) · [执行日志](desktop/agent/logs.ts)
 
@@ -13,6 +15,12 @@
 | V0.7 | [上下文分析器](#上下文分析器)，输入框占用圆环、逐轮输入构成、缓存命中和文件排行 |
 | V0.8 | [上下文管理](#上下文管理)，按模型限制单次输入、清理旧工具结果和删除整轮对话 |
 | V0.9 | [上下文压缩](docs/context-management.md)，自动与手动摘要、独立摘要模型、溢出恢复、重启与撤销 |
+| V0.9.1 | 模型工具往返检测、摘要失败诊断、持续集成 |
+| V0.10 | [任务审阅](docs/v0.12.md)、文件快照、反向差异和按文件撤销 |
+| V0.11 | 暂时排除与恢复对话、固定决定、中断后核对并生成续办草稿 |
+| V0.12 | Git 工作树隔离、合入预览、冲突检查、归档与真实仓库评测 |
+
+点击每轮提问旁的「任务」查看文件与验收，切到「上下文与固定决定」管理本轮历史。标题栏的「隔离任务」可从当前提交创建独立的 Git 工作区。
 
 ## 开始
 
@@ -22,7 +30,7 @@
 npm ci
 npm run demo:offline               # 无需模型或密钥，演示验收失败后继续修正
 npm run desktop                    # 开发模式，首次需要下载 Electron
-npm run pack:mac                   # 生成 release/0.9.0/mac-arm64/Pomelo.app
+npm run pack:mac                   # 生成 release/0.12.0/mac-arm64/Pomelo.app
 npm start -- --cwd /path/to/repo   # 在指定目录启动 CLI，省略 --cwd 使用当前目录
 ```
 
@@ -32,7 +40,7 @@ npm start -- --cwd /path/to/repo   # 在指定目录启动 CLI，省略 --cwd �
 
 ## 模型与搜索
 
-打开「设置 → 模型 → 添加模型提供商」。预设包含 DeepSeek、OpenAI、Anthropic 和 Google Gemini。自定义 API 需填写唯一 ID、名称、协议和基础地址，例如 `https://gateway.example/v1`。本机服务可用 HTTP 和无密钥模式。可以拉取可用模型，也可以手填模型 ID。每个模型旁的「测试」会用当前表单发送一次简短请求，可能产生费用，无需先保存。测试只验证文本回复，不执行工具。使用 Codex 风格的 `wire_api = "responses"` 时选择「OpenAI Responses」，填写域名时自动补上 `/v1`。部分中转服务限制客户端，即使能获取模型清单也可能拒绝推理请求。
+打开「设置 → 模型 → 添加模型提供商」。预设包含 DeepSeek、OpenAI、Anthropic 和 Google Gemini。自定义 API 需填写唯一 ID、名称、协议和基础地址，例如 `https://gateway.example/v1`。本机服务可用 HTTP 和无密钥模式。可以拉取可用模型，也可以手填模型 ID。每个模型旁的「测试」会用当前表单发送一次简短请求，可能产生费用，无需先保存。「工具检测」另用最多两次合成请求验证参数与工具回执，不访问项目。使用 Codex 风格的 `wire_api = "responses"` 时选择「OpenAI Responses」，填写域名时自动补上 `/v1`。部分中转服务限制客户端，即使能获取模型清单也可能拒绝推理请求。
 
 桌面聊天默认开启流式输出，支持 Chat Completions、Responses、Anthropic Messages 和 Gemini。测试结果显示实际响应类型和总耗时。若网关直接返回普通 JSON，会一次性显示回复。若网关拒绝流式请求，可取消勾选「流式输出」再测试。中断后不会自动重发或执行未完成的工具调用。
 
@@ -105,7 +113,7 @@ Token、费用和工具次数不足时，交互端询问是否为当前任务追
 
 ## 上下文管理
 
-**想删掉中间的一段题外话**，等待本轮任务结束，将鼠标移到那轮的第一条问题旁，点垃圾桶并确认。该轮提问、插话、工具记录和回答会一起从会话和后续请求移除。其他轮次保留。已覆盖该轮或更晚轮次的摘要也会清除，重启后仍然生效。删除不会回滚文件或清除独立执行日志，也不会改写后续回答中已有的引用。
+**想删掉中间的一段题外话**，等待本轮任务结束，将鼠标移到那轮的第一条问题旁，点垃圾桶并确认。该轮提问、插话、工具记录和回答会一起从会话和后续请求移除。其他轮次保留。已覆盖该轮或更晚轮次的摘要也会清除，重启后仍然生效。删除会同步清除本轮固定项和撤销快照。删除不会回滚文件或清除独立执行日志，也不会改写后续回答中已有的引用。
 
 **想减少模型看到的历史**，点击输入框旁的占用圆环，或输入 `/context`。
 
@@ -172,6 +180,7 @@ npm start -- --write --check "npm test" --max-tools 30 --max-time-ms 600000
 npm run typecheck && npm test   # 核心、模型协议、工具、CLI
 npm run test:cli                # 真实伪终端 + 本地 HTTP 模型，覆盖交互、预算与取消
 npm run test:desktop            # 真实 Electron + 本地 HTTP 模型，使用隔离数据目录
+npm run eval:repo               # 固定提交的五题自检，不请求模型
 node scripts/desktop/history-load-test.mjs     # 500 轮问答、SQLite 写入失败与重启
 node scripts/desktop/context-recovery-test.mjs # 隔离应用内的 Agent 异常退出、重连和 401 恢复
 node scripts/desktop/context-lab/quota-test.mjs # 固定摘要开销，对照两档任务预算

@@ -47,10 +47,10 @@ export type PrivateProfile = Profile & { linked?: boolean; key?: string; keyRef?
 const credential = { editing: z.boolean(), key: z.string().trim().max(4096).regex(/^[^\r\n\x00]*$/) }
 export const settingsCommand = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("ccList") }),
-  z.strictObject({ action: z.literal("ccTest"), id: providerId, stream: z.boolean() }),
+  z.strictObject({ action: z.literal("ccTest"), tools:z.boolean().optional(), id: providerId, stream: z.boolean() }),
   z.strictObject({ action: z.literal("ccLink"), ids: z.array(providerId).min(1).max(100), stream: z.boolean() }),
   z.strictObject({ action: z.literal("open") }),
-  z.strictObject({ action: z.literal("test"), connection, model: modelId, anonymous: z.boolean(), ...credential }),
+  z.strictObject({ action: z.literal("test"), tools:z.boolean().optional(), connection, model: modelId, anonymous: z.boolean(), ...credential }),
   z.strictObject({ action: z.literal("list"), connection, anonymous: z.boolean(), ...credential }),
   z.strictObject({ action: z.literal("save"), profile, ...credential }),
   z.strictObject({ action: z.literal("remove"), id: providerId }),

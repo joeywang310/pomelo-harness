@@ -133,6 +133,11 @@ export class ContextStore {
     if (changes) this.cache.delete(chat)
   }
 
+  suspend(chat:string) {
+    this.db.prepare("UPDATE context_checkpoints SET active=0 WHERE chat=? AND active=1").run(chat)
+    this.cache.delete(chat)
+  }
+
   undo(chat: string, id: string) {
     const { changes } = this.db.prepare("UPDATE context_checkpoints SET active=0 WHERE chat=? AND active=1 AND seq>=" +
       "(SELECT seq FROM context_checkpoints WHERE chat=? AND id=? AND active=1)").run(chat,chat,id)

@@ -154,6 +154,8 @@ export function Chat({ chat }: { chat: Thread }) {
     const el = scroller.current
     if (el && bottom) el.scrollTop = el.scrollHeight
   }, [entries, bottom, chat.pending])
+  const lastTurn = entries.findLast(e=>e.type==="user" && e.turnId)
+  const interrupted = status==="idle" && ["error","note"].includes(entries.at(-1)?.type ?? "")
   const fresh = !entries.length
   useEffect(() => {
     // 展开用量明细、切换审批和调整窗口都会改变消息区高度。只在用户仍贴着底部时跟随。
@@ -173,7 +175,8 @@ export function Chat({ chat }: { chat: Thread }) {
           {entries.map((item,i) => {
             if (item.type === "tool") return <Tool key={i} item={item}/>
             if (item.type === "user" && item.turnId) return <Turn key={item.turnId} id={id}
-              turnId={item.turnId} text={item.text} busy={status !== "idle"}/>
+              turnId={item.turnId} text={item.text} excluded={item.excluded} decision={item.decision}
+              interrupted={interrupted && item===lastTurn} busy={status !== "idle"}/>
             if (item.type !== "assistant") return <div key={i} className={"bubble " + (item.type === "warning" ? "note" : item.type)}>{item.text}</div>
             return <article key={i}><div className="author"><img src={mark}/>Pomelo
               <button title="复制回答" className="icon" onClick={() => navigator.clipboard.writeText(item.text).then(() => toast("已复制"))}><Copy/></button></div>

@@ -100,8 +100,12 @@ export function fileTools(tools: ToolSet, fs: Paths) {
         "", "", { context: 3, timeout: 500, maxEditLength: 10000 })
       await authorize(fs.policy, { action: "write", target, diff: diff ?? "Full replacement:\n" + after }, signal)
     }
+    const confirm = !outside && fs.policy.journal?.([{ target, before:info ? before : undefined, after, previous:info }])
     await save(fs, target, after, info, signal)
-    seen.set(target, version(await fs.inspect(target, "read"))!)
+    const current = await fs.inspect(target, "read")
+    if (confirm && (!current || await load(target,current,AbortSignal.timeout(10000)) !== after)) throw Error(stale)
+    seen.set(target, version(current)!)
+    if (confirm) confirm(seen)
     return (info ? "Updated " : "Created ") + name + " (" + Buffer.byteLength(after) + " bytes)"
   }
 

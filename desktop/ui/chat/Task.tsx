@@ -1,0 +1,138 @@
+import * as Dialog from "@radix-ui/react-dialog"
+import { useEffect, useState } from "react"
+import { FileDiff, Pin, RotateCcw, X } from "lucide-react"
+import { estimate } from "../../../src/runtime/output/estimate"
+import type { Report } from "../../agent/recovery"
+import type { Change } from "../../agent/changes"
+import { draft, send, toast, useUI } from "../store"
+import { Patch } from "./Markdown"
+
+type Props = {id:string;turnId:string;busy:boolean;excluded?:boolean;decision?:string;interrupted?:boolean}
+
+export function Task(props:Props) {
+  const [open,show] = useState(false)
+  return <Dialog.Root open={open} onOpenChange={show}>
+    <Dialog.Trigger disabled={props.busy} className={"task-link"+(props.decision || props.excluded || props.interrupted ? " marked":"")}
+      title="审阅任务与管理上下文">
+      {props.decision ? <Pin size={15}/> : <FileDiff size={15}/>}
+      {props.excluded ? "已排除" : props.interrupted ? "核对并继续" : props.decision ? "已固定" : "任务"}
+    </Dialog.Trigger>
+    {open && <Dialog.Portal><Dialog.Overlay className="overlay"/>
+      <Panel {...props} close={()=>show(false)}/>
+    </Dialog.Portal>}
+  </Dialog.Root>
+}
+
+function Panel({id,turnId,excluded,decision,close}:Props & {close:()=>void}) {
+  const mode = useUI(s=>s.view?.chat?.mode)
+  const [report,show] = useState<Report>()
+  const [selected,select] = useState<Change>()
+  const [reverse,flip] = useState(false)
+  const [clear,confirmClear] = useState(false)
+  const [text,edit] = useState(decision ?? "")
+  const [pending,lock] = useState(false)
+  const [context,manage] = useState(!!excluded || !!decision)
+  const ref = {id,turnId}
+  async function refresh(file?:string) {
+    lock(true)
+    flip(false)
+    select(undefined)
+    const raw = await send({type:"taskFiles",...ref,file})
+    if (raw) {
+      const next:Report = JSON.parse(raw)
+      if (file) select(next.files[0])
+      else show(next)
+    }
+    lock(false)
+  }
+  useEffect(()=>{ void refresh() },[])
+  async function pin(value?:string) {
+    if (await send({type:"pin",...ref,decision:value})!==undefined) {
+      edit(value ?? "")
+      toast(value ? "已固定到当前会话" : "已取消固定")
+    }
+  }
+  return <Dialog.Content className="dialog review-sheet" aria-describedby={undefined}>
+    <Dialog.Title>任务审阅</Dialog.Title>
+    <Dialog.Close className="icon close" title="关闭"><X/></Dialog.Close>
+    <div className="review-switch">
+      <button aria-pressed={!context} onClick={()=>manage(false)}>文件与验收</button>
+      <button aria-pressed={context} onClick={()=>manage(true)}>上下文与固定决定</button>
+    </div>
+    <fieldset disabled={pending}>
+      {report && <blockquote>{report.prompt}</blockquote>}
+      {pending && <p>正在核对磁盘…</p>}
+      {!context && report && <>
+        <h4>文件变更 · {report.files.length}</h4>
+        {report.files.map(f=><button className="revision" key={f.path} aria-pressed={selected?.path===f.path}
+          onClick={()=>refresh(f.path)}>
+          <span>{f.operation}</span><code>{f.path}</code><small>{f.state}</small>
+        </button>)}
+        {!report.files.length && <p>没有可用的文件快照。旧版记录、外部文件和已清理的快照不会出现在这里。</p>}
+        {selected && <section>
+          <h4>{selected.path} · {selected.state}</h4>
+          {reverse ? <><p>即将恢复本次任务首次写入前的版本。以下为反向差异。</p>
+            <Patch value={selected.reverse!} batch/>
+            <div className="actions">
+              <button className="secondary" onClick={()=>flip(false)}>返回</button>
+              <button className="destructive" onClick={async()=>{
+                lock(true)
+                const result = await send({type:"undoFile",...ref,file:selected.path,revision:selected.revision})
+                if (result!==undefined) toast("已撤销该文件的修改")
+                await refresh()
+              }}>确认撤销此文件</button>
+            </div></> :
+            <>{selected.diff ? <Patch value={selected.diff} batch/> : <p>差异过大，请手动核对。</p>}
+              {selected.current && <><p>写入结果与当前磁盘的差异</p><Patch value={selected.current} batch/></>}
+              {selected.undoable && <div className="actions"><button className="secondary" disabled={mode==="read"}
+                onClick={()=>flip(true)}><RotateCcw/>预览撤销</button></div>}
+            </>}
+        </section>}
+        {!!report.writes.length && <details><summary>全部写入尝试 · {report.writes.length}</summary>
+          <pre>{report.writes.join("\n")}</pre></details>}
+        <p>快照保存在本机，最长 30 天，共 128 MiB。移动需分别核对新旧路径，先恢复原文件。</p>
+        <div className="actions">
+          {!!report.files.length && <button className="danger" onClick={async()=>{
+            if (!clear) return confirmClear(true)
+            await send({type:"clearFiles",...ref})
+            confirmClear(false)
+            await refresh()
+          }}>{clear ? "确认永久清除本轮快照" : "清除本轮快照"}</button>}
+          <span className="spacer"/><button className="secondary" onClick={()=>refresh()}>重新核对磁盘</button>
+        </div>
+        <h4>验收与命令</h4>
+        {!report.commands.some(c=>c.check) && <p>没有执行验收命令。</p>}
+        {report.commands.map((c,i)=><details key={i}><summary>{c.check ? "验收" : "待核对"} · {c.state} · {c.command}</summary>
+          <pre>{c.output}</pre></details>)}
+        <p>命令及后台进程可能另有改动，请对照 Git 差异。文件撤销不包含这些改动。</p>
+        {report.plan && <><h4>上次计划</h4><pre>{report.plan}</pre></>}
+        {!report.completed && !excluded && <div className="actions">
+          <span>只生成可编辑的草稿，不重放命令或审批。</span>
+          <button className="primary" onClick={async()=>{
+            const next = await send({type:"resumeDraft",...ref})
+            if (next) {
+              const current = useUI.getState().draft[id]
+              draft(id,current ? current+"\n\n"+next : next)
+              close()
+            }
+          }}>核对并生成续办草稿</button>
+        </div>}
+      </>}
+      {context && <>
+      <h4>本轮上下文</h4>
+      <p>排除后保留原文，暂停本轮固定项。其他回答中的引用仍然保留。调整后将停用旧摘要，按有效问答重建。</p>
+      <div className="actions"><button className="secondary" onClick={async()=>{
+        if (await send({type:"turnContext",...ref,excluded:!excluded})!==undefined) close()
+      }}>{excluded ? "恢复带入" : "暂不带入上下文"}</button></div>
+      <h4>固定决定 · 仅当前会话 · 约 {estimate(text.trim())} Token</h4>
+      <textarea className="field" disabled={excluded} placeholder="记录本轮确认的项目约定，后续请求会持续带入" maxLength={1500} value={text}
+        onChange={e=>edit(e.target.value)}/>
+      <div className="actions">
+        {decision && <button className="secondary" onClick={()=>pin()}>取消固定</button>}
+        <button className="primary" disabled={excluded || !text.trim() || text.trim()===decision}
+          onClick={()=>pin(text.trim())}>{decision ? "更新决定" : "固定决定"}</button>
+      </div>
+      </>}
+    </fieldset>
+  </Dialog.Content>
+}

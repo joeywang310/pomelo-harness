@@ -127,7 +127,7 @@ async function upgrade() {
   await page.waitForFunction(()=>window.view.checkpoints.active===1 && window.view.chat.status==="idle")
   assert.doesNotMatch(JSON.stringify(requests.at(-1)),/临时的题外话|随题外话删除/)
   await startChat()
-  console.log("PASS · v0.7 原始数据 → v0.8 窗口迁移和整轮删除 → v0.9 稳定 ID 与首次压缩")
+  console.log("PASS · v0.7 原始数据 → v0.8 窗口迁移和整轮删除 → 当前版本稳定 ID 与首次压缩")
 }
 
 try {
@@ -272,6 +272,22 @@ try {
   assert.match(JSON.stringify(requests.at(-1)),/验证摘要恢复/)
   await shot("auto")
   const {before,after} = await page.evaluate(()=>window.view.checkpoints.latest)
+  const active = await chat()
+  const turnId = active.entries.find(e=>e.type==="user" && e.turnId).turnId
+  const control = input=>page.evaluate(cmd=>window.pomelo.send(cmd),{id:active.id,turnId,...input})
+  await control({type:"turnContext",excluded:true})
+  assert.equal(await page.evaluate(()=>window.view.checkpoints.active),0)
+  await submit("排除已压缩的历史")
+  assert.doesNotMatch(JSON.stringify(requests.at(-1)),/验证摘要恢复|原文标记|大型任务/)
+  await control({type:"turnContext",excluded:false})
+  await control({type:"pin",decision:"项目决定-123"})
+  await control({type:"pin",decision:"项目决定-456"})
+  await submit("决定变更后继续")
+  assert.match(JSON.stringify(requests.at(-1)),/项目决定-456/)
+  assert.doesNotMatch(JSON.stringify(requests.at(-1)),/项目决定-123/)
+  await control({type:"deleteTurn"})
+  await submit("移除来源后检查")
+  assert.doesNotMatch(JSON.stringify(requests.at(-1)),/项目决定-|验证摘要恢复|原文标记|大型任务/)
   console.log("自动压缩示例 · 消息估算",before,"→",after,"Token")
   assert.deepEqual(errors,[])
   console.log("PASS · 清理工具、整轮删除与取消、实际请求、预算设置、手动与自动压缩、跨模型计费、撤销与重启恢复")

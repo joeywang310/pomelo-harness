@@ -20,7 +20,7 @@ export function Sidebar() {
   const view = useUI(s => s.view)
   const observing = useUI(s => s.observing)
   const [fold, collapse] = useState<string[]>([])
-  const groups = Map.groupBy(view?.threads ?? [], chat => chat.root)
+  const groups = Map.groupBy(view?.threads.filter(c=>!c.archived) ?? [], chat => chat.root)
   const selected = view?.chat
   function newChat(root?: string, id?: string) {
     collapse(fold.filter(v => v !== root))
@@ -39,7 +39,7 @@ export function Sidebar() {
       {[...groups.entries()].map(([root, threads]) => <section key={root}>
         <div className="folder-line">
           <button title={root} className="folder-button" onClick={() => collapse(fold.includes(root) ? fold.filter(v => v !== root) : [...fold,root])}>
-            <ChevronDown size={13} className={fold.includes(root) ? "-rotate-90" : ""}/><Folder size={16}/><span className="truncate">{nameOf(root)}</span>
+            <ChevronDown size={13} className={fold.includes(root) ? "-rotate-90" : ""}/><Folder size={16}/><span className="truncate">{nameOf(root)}{threads[0].isolation && " · "+threads[0].isolation.branch.slice(-6)}</span>
           </button>
           <button className="icon" title="在此项目新建会话" onClick={() => newChat(root, threads[0].id)}><Plus size={15}/></button>
         </div>
@@ -71,7 +71,7 @@ export function Dialogs() {
   if (modal === "settings") return <Settings/>
   const title = { search:"搜索会话", delete:"删除会话？", rename:"重命名会话", files:"选择文件" }[modal!]
   const close = () => set({ modal: undefined })
-  const results = view?.threads.filter(t => (t.root + " " + t.title).toLowerCase().includes(text.trim().toLowerCase()))
+  const results = view?.threads.filter(t => !t.archived && (t.root + " " + t.title).toLowerCase().includes(text.trim().toLowerCase()))
   function select(id: string) { send({ type: "select", id }); close() }
   return <Dialog.Root open onOpenChange={close}>
     <Dialog.Portal><Dialog.Overlay className="overlay"/>

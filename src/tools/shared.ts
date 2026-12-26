@@ -39,7 +39,16 @@ export type Request =
  * write 只允许工作区内的文件免确认写入。shell 允许执行任意命令，拥有宿主进程的权限。
  * web 控制免确认的公网访问，search 提供搜索实现。未开启的权限由交互端提供 approve 逐次询问。
  */
+export interface FileChange {
+  target: string
+  before?: string
+  after?: string
+  previous?: import("./files/storage").Info
+}
+
 export interface Policy {
+  // 只在审批通过后记录。写前持久化意图，落盘和校验完成后才确认版本。
+  journal?: (changes: FileChange[]) => (versions: Map<string,string>) => void
   onProcesses?: (running: { id: string; command: string; tty: boolean }[]) => void
   web?: boolean
   search?: import("./web/search").SearchProvider

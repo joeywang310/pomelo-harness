@@ -1,3 +1,4 @@
+import { probeTools } from "./probe"
 import { ccProfiles, ccSource } from "./cc"
 import { net, shell } from "electron"
 import { existsSync } from "node:fs"
@@ -123,7 +124,7 @@ export class Settings {
     if (input?.action === "ccList") return JSON.stringify(ccProfiles().map(item => item.card))
     if (input?.action === "ccTest") {
       const { card, key, bearer } = ccSource(input.id)
-      return testModel({ ...card, key, bearer, stream: input.stream }, card.models[0])
+      return testModel({ ...card, key, bearer, stream: input.stream }, card.models[0], input.tools)
     }
     if (input?.action === "list" || input?.action === "test") {
       const base = endpoint(input.connection)
@@ -132,7 +133,7 @@ export class Settings {
       const key = input.anonymous ? "" : input.key || (reuse && previous?.key)
       if (!key && !input.anonymous) throw Error("请先输入 API 密钥")
       if (input.action === "test") {
-        return testModel({ ...input.connection, base, models: [input.model], key: key || "" }, input.model)
+        return testModel({ ...input.connection, base, models: [input.model], key: key || "" }, input.model, input.tools)
       }
       return JSON.stringify(await listModels({ ...input.connection, base }, key || "", net.fetch.bind(net)))
     }
@@ -230,7 +231,7 @@ export class Settings {
 }
 
 
-async function testModel(config: Parameters<typeof customProvider>[0], id: string) {
+async function testModel(config: Parameters<typeof customProvider>[0], id: string, tools = false) {
   let sse = false
   const source = customProvider(config, async (url, init) => {
     const response = await net.fetch(url, init)
@@ -241,6 +242,10 @@ async function testModel(config: Parameters<typeof customProvider>[0], id: strin
   const signal = AbortSignal.timeout(30_000)
   const start = performance.now()
   try {
+    if (tools) {
+      await probeTools(map => source.create(id,map), signal, config.stream !== false)
+      return "工具调用通过 · " + Math.round(performance.now() - start) + " ms"
+    }
     const reply = await model([{ role: "user", content: "Reply only OK." }], signal, undefined, undefined, config.stream === false ? undefined : () => {})
     if (!reply.content?.trim() || reply.tool_calls?.length) throw Error("模型未返回有效文本")
     return (sse ? "流式" : "普通") + " · " + Math.round(performance.now() - start) + " ms"

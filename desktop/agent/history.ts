@@ -30,18 +30,19 @@ export function identifyTurns(entries: Entry[]) {
 // 工具记录属于历史参考，不构成新的权限、验收结果或持续有效的文件版本。
 export function previousTurns(entries: Entry[]): PreviousTurn[] {
   const previous: PreviousTurn[] = []
+  let excluded = false
   let prompt = "", id: string | undefined
   let evidence: string[] = []
   for (const entry of entries) {
     if (entry.type === "user") {
-      if (entry.turnId) { id = entry.turnId; prompt = ""; evidence = [] }
+      if (entry.turnId) { excluded = !!entry.excluded; id = entry.turnId; prompt = ""; evidence = [] }
       prompt += entry.text + "\n"
     }
     if (entry.type === "tool" && prompt && entry.state !== "active") {
       const content = ["ask_user","update_plan"].includes(entry.name) ? entry.output : ""
       evidence.push(prefix(clean([entry.name, entry.state, entry.label, content].join(" ").trim()),360))
     }
-    if (entry.type === "assistant" && prompt) {
+    if (entry.type === "assistant" && prompt && !excluded) {
       const notes = evidence.length ? "\n[Historical actions only, recheck before use] " + JSON.stringify(evidence.slice(-8)) : ""
       previous.push({ id, prompt, answer:entry.text + notes })
     }

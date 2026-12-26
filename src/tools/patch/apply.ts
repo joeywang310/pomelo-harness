@@ -134,7 +134,9 @@ export function patchTool(fs: Paths, seen: Map<string, string>) {
       if (!fs.policy.write) await authorize(fs.policy, {
         action: "write", target: changes.map(c => c.path).join(" · "), diff: preview(changes), batch: true
       }, signal)
+      const confirm = fs.policy.journal?.(changes)
       await commit(fs, seen, changes, signal)
+      confirm?.(seen)
       const summary = changes.map(c => (c.after === undefined ? "Deleted " : c.previous ? "Updated " : "Created ") + c.path)
       return summary.join("\n")
     })

@@ -96,6 +96,24 @@ app.whenReady().then(() => {
     if (!worker && input.type === "init") startWorker()
     if (input.type === "settings" || input.type === "init") return settings.handle(input, request)
     if (settings.busy && (input.type === "send" || input.type === "compact" || input.type === "model")) throw Error("请等待供应商更新完成")
+    if (input.type==="isolate" || input.type==="integrate") {
+      const create = input.type==="isolate"
+      const result = await dialog.showMessageBox(win,{
+        message:create ? "创建本地 Git 分支及隔离工作区？" : "将已审阅的变更写入原项目？",
+        detail:create ? "从提交 " + input.base + " 创建，不带入未提交修改。Git 可能运行本地配置的过滤器。" :
+          "将再次检查冲突。仅更新原项目工作目录，不暂存或提交。",
+        buttons:[create?"创建":"合入","取消"],defaultId:1,cancelId:1
+      })
+      if (result.response!==0) throw Error("已取消")
+    }
+    if (input.type==="undoFile") {
+      const response = await dialog.showMessageBox(win,{
+        message:"撤销本次任务对 " + input.file + " 的修改？",
+        detail:"恢复首次写入前的文件状态。若磁盘版本不再匹配，操作会停止。暂存区保持不变。",
+        buttons:["撤销文件修改","取消"],defaultId:1,cancelId:1
+      })
+      if (response.response!==0) throw Error("已取消")
+    }
     if (input.type === "open") {
       const result = await dialog.showOpenDialog(win, { title: "打开项目", properties: ["openDirectory"] })
       return result.canceled ? "" : request({ type: "folder", root: result.filePaths[0] })

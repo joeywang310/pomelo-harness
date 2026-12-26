@@ -1,5 +1,7 @@
+import { origin, isolate, preview, integrate } from "./agent/isolation"
+import { taskReport, resumeDraft } from "./agent/recovery"
 import { join } from "node:path"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { spawn, type IPty } from "node-pty"
 import { waitForStops } from "../src/tools/command/background"
@@ -14,6 +16,14 @@ const home = process.argv[2]
 const library = new Library(join(home, "sessions.sqlite"), id => post({ type: "logs", id }))
 const agents = new Map<string, Agent>()
 const terminals = new Map<string, IPty>()
+const locked = new Set<string>()
+async function exclusive<T>(roots:string[], action:()=>Promise<T>) {
+  if (roots.some(r=>locked.has(r)) || library.view().threads.some(t=>roots.includes(t.root) &&
+      (t.status!=="idle" || terminals.has(t.id) || library.get(t.id).running?.length)))
+    throw Error("请先结束相关工作区的任务、后台命令和终端")
+  roots.forEach(r=>locked.add(r))
+  try { return await action() } finally { roots.forEach(r=>locked.delete(r)) }
+}
 const tasks = new Set<Promise<void>>()
 let configured = false
 const post = (msg: Result) => port.postMessage(msg)
@@ -110,6 +120,50 @@ async function handle(input: Input) {
   else {
     const chat = library.get(input.id)
     const id = chat.id
+    if (chat.archived && input.type!=="archive") throw Error("请先恢复已归档的工作区")
+    if (locked.has(chat.root)) throw Error("工作区正在更新，请稍候")
+    if (input.type==="origin") return JSON.stringify(await origin(chat.root))
+    if (input.type==="isolate") {
+      if (chat.mode==="read" || chat.isolation) throw Error("请从可写的原项目创建隔离任务")
+      const expected = {base:input.base,branch:input.branch}
+      await exclusive([chat.root],async()=>{
+        const {root,isolation} = await isolate(realpathSync(home),chat.root,expected)
+        library.open(root,true,isolation,chat)
+      })
+      publish()
+      return
+    }
+    if (input.type==="previewMerge" || input.type==="integrate" || input.type==="archive") {
+      const source = chat.isolation
+      const cmd = input
+      if (!source) throw Error("当前会话没有隔离工作区")
+      if (cmd.type==="previewMerge") return JSON.stringify(await preview(chat.root,source))
+      if (cmd.type==="archive") {
+        await exclusive([chat.root],async()=>library.archive(chat.root,cmd.archived))
+      } else {
+        if (chat.mode==="read") throw Error("只读模式不能合入")
+        await exclusive([chat.root,source.parent],()=>integrate(chat.root,source,cmd.revision))
+      }
+      publish()
+      return
+    }
+    if (input.type==="taskFiles" || input.type==="resumeDraft" || input.type==="undoFile" || input.type==="clearFiles") {
+      if (chat.status!=="idle") throw Error("请等待当前任务结束")
+      const cmd = input
+      const report = taskReport(chat,cmd.turnId)
+      if (cmd.type==="clearFiles") return library.changes.clear(id,cmd.turnId)
+      if (cmd.type==="undoFile") {
+        await exclusive([chat.root],()=>library.changes.undo(chat,cmd.turnId,cmd.file,cmd.revision))
+        publish()
+        return
+      }
+      const files = await library.changes.list(chat,cmd.turnId,cmd.type==="taskFiles" ? cmd.file : undefined)
+      return cmd.type==="resumeDraft" ? resumeDraft({...report,files}) : JSON.stringify({...report,files})
+    }
+    if (input.type==="turnContext" || input.type==="pin") {
+      library.updateTurn(chat,input.turnId,input.type==="turnContext" ? {excluded:input.excluded} : {decision:input.decision})
+      agents.get(id)?.rebuild()
+    }
     if (input.type === "logs") return JSON.stringify(library.logs.read(input))
     if (input.type === "inspect" || input.type === "save") return inspect(chat, input)
     if (input.type === "terminal") return terminal(chat, input)

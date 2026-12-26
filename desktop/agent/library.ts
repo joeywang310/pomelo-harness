@@ -1,3 +1,4 @@
+import { Changes } from "./changes"
 import { ccSource } from "../settings/cc"
 import type { SummaryTarget } from "../../src/runtime/context/run"
 import type { ContextSettings } from "../../src/runtime/context/policy"
@@ -20,6 +21,7 @@ import type { Thread, View } from "../protocol"
 export class Library {
   private db: DatabaseSync
   readonly logs: LogStore
+  readonly changes: Changes
   readonly contexts: ContextStore
   private chats = new Map<string, Thread>()
   readonly sources = new Map<string, Provider>()
@@ -33,6 +35,7 @@ export class Library {
 
   constructor(file: string, onLog: (id: string) => void) {
     this.db = new DatabaseSync(file)
+    this.changes = new Changes(this.db)
     this.contexts = new ContextStore(this.db)
     this.logs = new LogStore(this.db, onLog)
     this.db.exec(`
@@ -60,7 +63,7 @@ export class Library {
       }
     }
     const last = String(this.db.prepare("SELECT id FROM selection WHERE slot=1").get()?.id ?? "")
-    this.selected = this.chats.has(last) ? last : this.ordered()[0]?.id ?? ""
+    this.selected = this.chats.has(last) ? last : this.ordered().find(c=>!c.archived)?.id ?? ""
   }
 
   async configure(config: Config, activate?: string, invalid = false) {
@@ -150,7 +153,7 @@ export class Library {
   }
 
   view(): View {
-    const threads = this.ordered().map(({ id, root, title, updated, status }) => ({ id, root, title, updated, status }))
+    const threads = this.ordered().map(({ id, root, title, updated, status, isolation, archived }) => ({ id, root, title, updated, status, isolation, archived }))
     const chat = this.chats.get(this.selected)
     const activeId = chat?.providerId ?? this.defaultId
     if (chat && !chat.context && chat.entries.length && chat.status === "idle") {
@@ -173,22 +176,55 @@ export class Library {
   }
 
   select(id: string) {
-    if (id) this.get(id)
+    if (id && this.get(id).archived) throw Error("请先恢复已归档的工作区")
     this.selected = id
     this.db.prepare("INSERT OR REPLACE INTO selection VALUES (1, ?)").run(id)
   }
 
-  open(folder: string, fresh = false) {
+  archive(root:string, archived:boolean) {
+    const members = this.ordered().filter(c=>c.root===root)
+    if (!members.length || members.some(c=>!c.isolation || c.status!=="idle")) throw Error("此工作区暂时不能归档")
+    const parent = members[0].isolation!.parent
+    if (archived) this.open(parent)
+    for (const c of members) {
+      c.archived = archived
+      this.persist(c)
+    }
+    if (!archived) this.select(members[0].id)
+  }
+
+  open(folder: string, fresh = false, isolated?:Thread["isolation"], source?:Thread) {
     const root = realpathSync(folder)
     if (!statSync(root).isDirectory()) throw Error("请选择项目目录")
     const previous = this.ordered().find(c => c.root === root)
+    if (previous?.archived) return this.archive(root,false)
     if (previous && !fresh) return this.select(previous.id)
     const id = randomUUID()
     this.persist({
-      id, root, title: "新会话", updated: Date.now(), mode: this.agent.mode,
-      model: "", providerId: this.defaultId, entries: [], plan: "", step: 0, status: "idle"
+      id, root, isolation:isolated ?? previous?.isolation, title: "新会话", updated: Date.now(), mode: source?.mode ?? this.agent.mode,
+      model: source?.model ?? "", providerId: source?.providerId ?? this.defaultId, entries: [], plan: "", step: 0, status: "idle"
     })
     this.select(id)
+  }
+
+  updateTurn(chat:Thread, turnId:string, update:{excluded:boolean}|{decision?:string}) {
+    if (chat.status!=="idle") throw Error("请等待任务结束")
+    const entry = chat.entries.find(e=>e.type==="user" && e.turnId===turnId)
+    if (!entry || entry.type!=="user") throw Error("找不到这轮对话")
+    if ("decision" in update && update.decision && entry.excluded) throw Error("请先恢复这轮对话")
+    const next = { ...chat, context:undefined, contextNotice:undefined,
+      entries:chat.entries.map(e=>e===entry ? {...entry,...update} : e) }
+    this.db.exec("BEGIN IMMEDIATE")
+    try {
+      // 摘要可能跨轮引用决定，宁可从可见问答重建，也不能重新启用过期信息。
+      this.contexts.suspend(chat.id)
+      this.persist(next)
+      this.db.exec("COMMIT")
+    } catch (error) {
+      this.db.exec("ROLLBACK")
+      throw error
+    } finally { this.chats.set(chat.id,chat) }
+    Object.assign(chat,next)
   }
 
   deleteTurn(chat: Thread, turnId: string) {
@@ -198,6 +234,7 @@ export class Library {
     next.contextNotice = undefined
     this.db.exec("BEGIN IMMEDIATE")
     try {
+      this.changes.clear(chat.id,turnId)
       this.contexts.forget(chat.id,affected)
       this.persist(next)
       this.db.exec("COMMIT")
@@ -210,11 +247,12 @@ export class Library {
 
   remove(id: string) {
     if (this.get(id).status !== "idle") throw Error("请先停止当前任务")
+    this.changes.clear(id)
     this.contexts.forget(id)
     this.logs.remove(id)
     this.db.prepare("DELETE FROM threads WHERE id=?").run(id)
     this.chats.delete(id)
-    if (this.selected === id) this.select(this.ordered()[0]?.id ?? "")
+    if (this.selected === id) this.select(this.ordered().find(c=>!c.archived)?.id ?? "")
   }
 
   close() { this.db.close() }

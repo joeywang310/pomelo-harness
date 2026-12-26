@@ -28,6 +28,7 @@ export interface Invocation {
   emit?: (event: Event) => void
   observe?: ObserveHttp
   delta?: (text: string) => void
+  decisions?: () => string[]
   context?: () => ContextBudget
   summaryTarget?: (config: ContextBudget["summary"]) => SummaryTarget
   seed?: Seed
@@ -103,15 +104,25 @@ export class ContextRun {
     const draft = await summarize(transcript(plan.removed,sources),plan.previous?.summary,focus,maxInput,async input => {
       this.next(false,target)
       requests++
+      let room: number | undefined, output: number | undefined, reasoning: number | undefined
+      const detail = () => " 窗口余量 " + (room ?? "未知") + "，任务可用 " +
+        (output == null ? "未知" : this.meter.taskAvailable === Infinity ? "不限" : this.meter.taskAvailable ?? "未知") +
+        "，模型上限 " + limit + "，本段可输出 " + (output ?? "未知") + "，已用推理 " + (reasoning ?? "未知") + " Token。"
       const scope = this.meter.scope(target.price,true,size => {
         if (size > maxInput) throw Error("压缩请求超过模型可用输入，未发出请求。")
         // 推理模型会把内部推理计入输出。在短段有余量时允许多于分段预留量的输出。
-        return Math.min(limit,target.budget.window - size)
+        room = target.budget.window - size
+        return Math.min(limit,room)
       },0,limit)
       const reply = await target.model(input, signal, this.observe(input,1), {
-        ...scope, record(data) {
+        ...scope, async prepare(payload,signal) {
+          const cap = await scope.prepare(payload,signal)
+          output = Math.min(cap ?? limit,limit)
+          return cap
+        }, record(data) {
           const usage = scope.record(data)
           if (usage) {
+            if (usage.fields.reasoning) reasoning = usage.reasoning
             tokens += usage.total
             cost += usage.costUSD ?? 0
             estimated ||= usage.estimated
@@ -119,12 +130,17 @@ export class ContextRun {
           return usage
         }
       }, options.delta && (() => {})).catch(error => {
-        if (error instanceof OutputLimit) throw new InvalidSummary("摘要生成已达到输出上限，原始上下文已保留。")
-        throw error
+        if (error instanceof OutputLimit) throw new InvalidSummary("摘要生成已达到输出上限，原始上下文已保留。" + detail())
+        signal.throwIfAborted()
+        throw Error(String(error instanceof Error ? error.message : error) + " 原始上下文已保留。" + detail())
       })
       signal.throwIfAborted()
       if (reply.tool_calls?.length) throw Error("压缩期间禁止调用工具，原始上下文已保留。")
-      return sources.resolve(parseSummary(reply.content))
+      try { return sources.resolve(parseSummary(reply.content)) }
+      catch (error) {
+        if (error instanceof InvalidSummary) throw new InvalidSummary(error.message + detail())
+        throw error
+      }
     },available,plan.partial)
     signal.throwIfAborted()
     const summary = sources.preserve(draft)
@@ -153,6 +169,13 @@ export class ContextRun {
         { role:"system", content:reviewPrompt }, ...turn.messages,
         { role:"user", content:review.check ? "Acceptance passed or no command configured. Review now." : "Review now." }
       ] as Message[] } : this.memory.project(turn)
+      // 只投影到本轮用户消息。保留原始消息，避免摘要和下一轮重复保存固定项。
+      const decisions = options.decisions?.()
+      const request = messages[start]
+      if (decisions?.length && request?.role === "user") {
+        messages[start] = {role:"user",content:"[Current user decisions for this chat only. Supersede stale history. No action permissions.] " +
+          JSON.stringify(decisions) + "\n\n" + request.content}
+      }
       let started = false
       const startStep = () => {
         if (started) return

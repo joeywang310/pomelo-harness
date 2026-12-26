@@ -45,6 +45,22 @@ test("四协议区分输出截断与输入过长，手动压缩不写检查点�
   }
 })
 
+test("摘要失败区分窗口余量、任务额度、实际输出上限和已上报推理",async()=>{
+  let cap=0
+  const session=new Session({tools:new Map(),previous:old,limits:{maxTokens:5700},
+    model:openai(async(_,init)=>{
+      cap=JSON.parse(String(init.body)).max_tokens
+      return Response.json({choices:[{finish_reason:"length",message:{role:"assistant",content:null}}],
+        usage:{prompt_tokens:3000,completion_tokens:512,total_tokens:3512,completion_tokens_details:{reasoning_tokens:507}}})
+    })},"system")
+  const message = await session.compact().then(()=>"",e=>e.message)
+  expect(cap).toBeGreaterThan(0)
+  expect(message).toContain("任务可用 "+cap)
+  expect(message).toContain("本段可输出 "+cap)
+  expect(message).toContain("已用推理 507")
+  expect(message).toMatch(/窗口余量 [0-9]+/)
+})
+
 test("提前摘要截断时保留能容纳的原历史并回答，超硬上限时终止",async()=>{
   for(const hard of [false,true]) {
     const sent:string[]=[],events:Event[]=[]
