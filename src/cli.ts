@@ -34,6 +34,7 @@ async function main() {
   let failedChecks = 0
   const checkCommand = values.check
   const session = new Session({
+    pauseOnError: interactive && values.prompt === undefined,
     context:()=>policy, tools, model, maxSteps, limits, price, concurrency, review: values.review,
     extend: interactive ? (target, signal) => ui.approve({ action: "budget", target }, signal) : undefined,
     emit(event) {
@@ -64,16 +65,17 @@ async function main() {
   // 初始化完成后才开始读取 stdin，避免加载配置时丢掉管道已经送来的第一行。
   const input = createInterface({ input: process.stdin, output: process.stdout, terminal: interactive })
   let closed = false
-  function submit(text: string) {
+  function submit(text?: string) {
     if (session.compacting) {
       console.log("正在手动压缩，请稍后再发送")
       return
     }
     // 忙碌时 submit 只负责排队。只有启动执行循环的那次调用负责在结束后恢复提示符。
     const queued = session.busy
-    if (queued) console.error("已排队")
-    session.submit(text).catch(error => {
-      console.error("任务停止，队列已清空", display(String(error)))
+    if (queued || (text && session.queuePaused)) console.error(session.queuePaused ? "已排队，使用 /resume 恢复" : "已排队")
+    const request = text === undefined ? session.resume() : session.submit(text)
+    request.catch(error => {
+      console.error(session.queuePaused ? "任务停止，队列已暂停，使用 /resume 恢复" : "任务停止，队列已清空", display(String(error)))
       if (!interactive || single) process.exitCode = 1
     }).finally(() => {
       if (single) input.close()
@@ -98,10 +100,21 @@ async function main() {
     const text = line.trim()
     if (text === "/exit") { session.cancel(); input.close(); return }
     if (text === "/cancel") { session.cancel(); return }
+    if (text.startsWith("/replan ")) {
+      try { session.steer(text.slice(8),session.turnId,"replan") }
+      catch (error) { console.error(display(String(error))) }
+      return
+    }
     // 退出和取消始终优先。其余输入先回答正在等待的提问或授权，防止把 y 当成新任务。
     if (ui.pending) { ui.pending(line); return }
     // 斜杠开头的内容也可能是绝对路径，只有下面明确列出的命令才由终端拦截。
-    if (text === "/help") console.log(help)
+    if (text === "/queue") console.log(session.pending.map((s,i)=>String(i+1)+". "+display(clip(s,180))).join("\n") || "队列为空")
+    else if (text === "/resume") {
+      if (session.queuePaused && !session.busy) { submit(); return }
+      console.log("没有已暂停的队列")
+    }
+    else if (text === "/clear-queue") { session.discardQueue(); console.log("已清空队列") }
+    else if (text === "/help") console.log(help)
     else if (text === "/tools") for (const [name, tool] of tools) console.log(name, "·", tool.description)
     else if (text === "/processes" || text.startsWith("/stop ")) {
       const list = text === "/processes"
@@ -137,7 +150,7 @@ async function main() {
       else { session.clear(); ui.reset(); console.log("已清空会话") }
     } else if (text.startsWith("/steer ")) {
       if (session.compacting) console.log("正在手动压缩，请稍后再发送")
-      else if (session.busy) session.steer(text.slice(7))
+      else if (session.busy) { try { session.steer(text.slice(7)) } catch (error) { console.error(display(String(error))) } }
       else console.log("当前没有任务")
     } else if (text && !single) { submit(text); return }
     if (interactive && !session.busy) input.prompt()

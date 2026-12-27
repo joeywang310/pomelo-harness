@@ -29,23 +29,54 @@ export class Agent {
   constructor(private chat: Thread, private notify: (thread?: Thread) => void,
     private source: Provider, private preset: Preset, private log: RunLog, private library: Library, private search?: SearchProvider) {}
 
-  async run(text: string, check?: string, manual = false) {
-    const c = this.chat
-    if (c.status !== "idle") {
-      if (manual || c.compressing === "manual") throw Error("请等待当前任务结束")
-      if (this.stopped || !this.session?.busy || c.pending) throw Error("请等待任务准备完成，或先处理当前请求")
-      this.session.steer(text)
-      this.log.message("steer", "补充指令", text)
-      c.entries.push({ type: "user", text })
-      this.notify(c)
-      return
-    }
+  private target(id: string) {
+    if (this.chat.activeTurn !== id || this.stopped) throw Error("原任务已结束或正在停止，请重新发送")
+    if (this.chat.compressing === "manual") throw Error("正在手动压缩，请稍后再发送")
+  }
 
+  steer(text: string, id: string, replan: boolean) {
+    this.target(id)
+    if (!this.session?.busy || (this.chat.pending && !replan)) throw Error("请等待任务准备完成，或先处理当前请求")
+    this.session.steer(text, id, replan ? "replan" : "steer")
+    this.log.message("steer", replan ? "暂停重判" : "补充指令", text)
+    this.chat.entries.push({ type:"user", text })
+    this.notify(this.chat)
+  }
+
+  enqueue(text: string, id: string, check?: string) {
+    this.target(id)
+    if (check && this.chat.mode === "read") throw Error("只读模式不能运行验收")
+    const queue = this.chat.queue ??= []
+    if (queue.length >= 20) throw Error("待办已满，请先移除一项")
+    queue.push({ id:randomUUID(), text, check })
+    this.notify(this.chat)
+  }
+
+  // 桌面端在创建日志和验收上下文前排队。暂停时允许另起任务，不自动重新发送旧输入。
+  async run(text: string, check?: string, manual = false, resume?: string) {
+    const c = this.chat
+    if (c.status !== "idle") throw Error("当前有任务运行，请选择补充或排队")
+    if (resume) {
+      if (c.queue?.[0]?.id !== resume) throw Error("队列已变化，请核对后再继续")
+      if (c.mode === "read" && c.queue.some(item=>item.check)) throw Error("只读模式不能运行排队的验收命令")
+      c.queuePaused = false
+    } else {
+      await this.execute(text, check, manual)
+      if (manual) return
+    }
+    while (!c.queuePaused && c.queue?.length) {
+      const next = c.queue.shift()!
+      await this.execute(next.text, next.check, false)
+    }
+  }
+
+  private async execute(text: string, check: string | undefined, manual: boolean) {
+    const c = this.chat
     this.stopped = false
     const selected = this.source.choices.includes(c.model) ? c.model : undefined
     const chosen = selected || this.source.choices[0]
     const turnId = this.log.start(manual ? "手动压缩上下文" : text, this.source.name, chosen, c.mode, this.preset.maxSteps, check)
-    this.turn = turnId
+    this.turn = c.activeTurn = turnId
     this.checkCommand = check
     this.failedChecks = 0
     if (!manual && !c.entries.length && c.title === "新会话") {
@@ -94,6 +125,7 @@ export class Agent {
             }, 40)
           },
           observe: this.log.http, emit: event => this.record(event),
+          hasCheck: () => !!this.checkCommand,
           check: (_, signal) => this.verify(signal)
         }, codingPrompt(c.root, c.mode !== "read"))
       }
@@ -104,6 +136,7 @@ export class Agent {
       } else await this.session.submit(text, turnId)
       if (c.context) c.context.reclaimable = this.session.reclaimable.saved
     } catch (e) {
+      if (c.queue?.length) c.queuePaused = true
       const message = this.stopped ? "已停止任务，已执行的改动仍保留。" : e instanceof Error ? e.message : String(e)
       this.log.finish(this.stopped ? "cancelled" : "error", message)
       if (manual) {
@@ -122,8 +155,10 @@ export class Agent {
       c.pending = undefined
       c.streaming = undefined
       c.compressing = undefined
+      c.activeTurn = undefined
+      c.verifying = undefined
       c.status = "idle"
-      this.notify(c)
+      if (!c.queue?.length || c.queuePaused || manual) this.notify(c)
     }
   }
 
@@ -210,7 +245,9 @@ export class Agent {
     return result
   }
 
-  stop() {
+  stop(expected?: string) {
+    if (expected !== undefined && expected !== this.chat.activeTurn) throw Error("原任务已结束，未停止其他任务")
+    if (this.chat.queue?.length) this.chat.queuePaused = true
     this.stopped = true
     this.session?.cancel()
   }
@@ -233,6 +270,8 @@ export class Agent {
     const c = this.chat
     if (event.type !== "usage") c.streaming = undefined
     if (event.type === "prune" && c.context) c.context.pruned = (c.context.pruned ?? 0) + event.result.saved
+    if (event.type === "verifying") c.verifying = event.count
+    if (event.type === "turn_ended" || event.type === "step" || event.type === "call") c.verifying = undefined
     if (event.type === "usage") c.stats = event.stats
     if (event.type === "step") {
       c.step = event.number
@@ -258,6 +297,7 @@ export class Agent {
     if (event.type === "tool") {
       const item = this.active.get(event.callId)
       if (!item) return
+      if (event.skipped) item.skipped = true
       if (event.cancelled || this.stopped) item.uncertain = true
       item.output = event.output
       item.state = event.ok ? "success" : "error"

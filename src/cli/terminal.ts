@@ -60,6 +60,7 @@ export function terminal() {
         console.error("  ·", s.estimated ? "估算" : "累计", s.total, "Tokens ·", s.toolCalls, "次工具 ·", cost, s.warning ?? "")
         break
       }
+      case "verifying": console.error("等待后台验证退出", event.count); break
       case "step":
         if (event.number === 1) plan = ""
         console.error("Step", event.number)

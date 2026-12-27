@@ -52,8 +52,15 @@ export class ContextRun {
   private softFailed = false
 
   constructor(private memory: ContextManager, private options: Invocation, private meter: TaskMeter,
-    private signal: AbortSignal, private collect?: () => void) {
+    private signal: AbortSignal, private collect?: () => void, private needsReview?: () => boolean) {
     this.policy = options.context?.() ?? contextBudget("")
+  }
+
+  get remaining() { return (this.options.maxSteps ?? 12) - this.step }
+
+  // 自动压缩时不能吃掉主回答和已经确定需要的复核请求。
+  private reserved(checking: boolean) {
+    return !checking && this.needsReview?.() ? 2 : 1
   }
 
   private ensureStep() {
@@ -100,7 +107,7 @@ export class ContextRun {
     const usable = Math.min(target.budget.inputLimit, target.budget.window - summaryReserve)
     const maxInput = reason === "overflow" ? Math.min(8192,usable) : usable
     const sources = new SummarySources(plan.delivered,plan.previous?.summary,plan.removed,focus)
-    const available = (options.maxSteps ?? 12) - this.step - (reason === "manual" ? 0 : 1)
+    const available = this.remaining - (reason === "manual" ? 0 : this.reserved(checking))
     const draft = await summarize(transcript(plan.removed,sources),plan.previous?.summary,focus,maxInput,async input => {
       this.next(false,target)
       requests++
@@ -197,7 +204,7 @@ export class ContextRun {
             throw new RebuildContext()
           }
         }
-        const spare = this.step+1 < (options.maxSteps ?? 12)
+        const spare = this.remaining > this.reserved(!!review)
         if (policy.autoCompact && !recovered && spare && ((input >= policy.trigger && !attempts && !this.softFailed) ||
             (hard && attempts < 3))) throw new NeedsCompaction(input)
         if (hard) throw Error("上下文预计 " + input + " Token，超过可用输入 " +
@@ -236,7 +243,7 @@ export class ContextRun {
         // 仅明确的输入过长拒绝可恢复，失败后最多重发一次。不会重放工具。
         if (!(error instanceof ContextOverflow) || recovered || !policy.autoCompact || !policy.recover) throw error
         startStep()
-        if (this.step+1 >= (options.maxSteps ?? 12)) throw error
+        if (this.remaining <= this.reserved(!!review)) throw error
         recovered = true
         if (!await this.compact("overflow","",turn,!!review)) throw error
         summarized = true

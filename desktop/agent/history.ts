@@ -40,7 +40,7 @@ export function previousTurns(entries: Entry[]): PreviousTurn[] {
     }
     if (entry.type === "tool" && prompt && entry.state !== "active") {
       const content = ["ask_user","update_plan"].includes(entry.name) ? entry.output : ""
-      evidence.push(prefix(clean([entry.name, entry.state, entry.label, content].join(" ").trim()),360))
+      evidence.push(prefix(clean([entry.name, entry.skipped ? "skipped" : entry.state, entry.label, content].join(" ").trim()),360))
     }
     if (entry.type === "assistant" && prompt && !excluded) {
       const notes = evidence.length ? "\n[Historical actions only, recheck before use] " + JSON.stringify(evidence.slice(-8)) : ""

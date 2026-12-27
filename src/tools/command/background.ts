@@ -21,13 +21,13 @@ const yield_ms = z.int().min(0).max(10_000).optional()
 class Job {
   readonly id = randomUUID()
   private channel?: Channel
-  readonly state: { command: string; status: string }
+  readonly state: { command: string; status: string; verification: boolean; id: string }
   private output = new RecentText(1_048_576)
   private timeout?: ReturnType<typeof setTimeout>
   private finishStop?: () => void
 
-  constructor(readonly command: string, readonly tty: boolean, private changed: () => void) {
-    this.state = { command, status: "running" }
+  constructor(readonly command: string, readonly tty: boolean, private changed: () => void, verification: boolean) {
+    this.state = { command, status: "running", verification, id:this.id }
   }
   get running() { return this.state.status === "running" }
 
@@ -44,7 +44,7 @@ class Job {
         this.finishStop?.()
       }
     })
-    this.timeout = setTimeout(() => this.stop("timed out"), ms)
+    if (this.running) this.timeout = setTimeout(() => this.stop("timed out"), ms)
   }
 
   stop(reason = "stopped") {
@@ -133,11 +133,11 @@ export function backgroundTools(tools: ToolSet, cwd: string, policy: Policy) {
       return JSON.stringify(job.summary())
     }))
 
-  return async (command: string, timeout: number, tty: boolean, delay: number, signal: AbortSignal, track?: TrackCommand) => {
+  return async (command: string, timeout: number, tty: boolean, delay: number, verification: boolean, signal: AbortSignal, track?: TrackCommand) => {
     signal.throwIfAborted()
     if ([...jobs.values()].filter(job => job.running).length >= 4) throw Error("Stop a background process first (max 4)")
     for (const [id, job] of jobs) if (jobs.size >= 12 && !job.running) jobs.delete(id)
-    const job = new Job(command, tty, changed)
+    const job = new Job(command, tty, changed, verification)
     await job.start(cwd, timeout)
     jobs.set(job.id, job)
     track?.(job.state)

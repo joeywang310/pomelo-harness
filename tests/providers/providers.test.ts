@@ -76,7 +76,8 @@ test("Gemini round trip preserves signed parts, paired IDs and sequential tool r
     expect(contents[2].parts[0].functionResponse).toMatchObject({ name:"read_file", id:"one", response:{ok:true} })
     expect(contents[2].parts[1].functionResponse).toMatchObject({ name:"shell", response:{ok:false} })
     expect(contents[2].parts[1].functionResponse.id).toBeUndefined()
-    expect(events.at(-1)).toEqual({type:"done",answer:"checked"})
+    expect(events.at(-2)).toEqual({type:"done",answer:"checked"})
+    expect(events.at(-1)).toMatchObject({type:"turn_ended",result:{status:"completed",steps:{main:2}}})
     expect(JSON.stringify(events)).not.toContain("hidden-gemini-part-7830")
   } finally { server.stop(true) }
 })

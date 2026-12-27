@@ -9,7 +9,7 @@ export function taskReport(chat:Thread,turnId:string) {
   const entries = chat.entries.slice(start,end<0 ? undefined : end)
   const first = entries[0]
   const commands = entries.flatMap(e=>e.type==="tool" && ["shell","acceptance","write_stdin"].includes(e.name)
-    ? [{command:e.label, check:e.name==="acceptance", state:e.uncertain || e.state==="active" || /结果未知/.test(e.output)
+    ? [{command:e.label, check:e.name==="acceptance", state:e.skipped ? "已跳过" : e.uncertain || e.state==="active" || /结果未知/.test(e.output)
         ? "结果未知" : e.state==="success" ? "成功" : "未通过或已取消", output:prefix(e.output,1800)}] : [])
   const plan = entries.findLast(e=>e.type==="tool" && e.name==="update_plan" && e.state==="success")
   const completed = entries.some(e=>e.type==="assistant")
@@ -18,7 +18,7 @@ export function taskReport(chat:Thread,turnId:string) {
     prompt:entries.flatMap(e=>e.type==="user" ? [e.text] : []).join("\n"),
     plan:plan?.type==="tool" ? plan.output : "",
     writes:entries.flatMap(e=>e.type==="tool" && ["apply_patch","write_file","edit_file"].includes(e.name)
-      ? [e.name+" "+e.label+" · "+(e.state==="success" ? "已执行":"请核对")] : [])
+      ? [e.name+" "+e.label+" · "+(e.skipped ? "已跳过" : e.state==="success" ? "已执行":"请核对")] : [])
   }
 }
 export type Report = ReturnType<typeof taskReport> & {files:Change[]}

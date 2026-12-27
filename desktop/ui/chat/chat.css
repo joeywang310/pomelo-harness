@@ -144,3 +144,12 @@ pre.patch {padding:7px 0;max-height:23vh}
 .revision small {margin-left:auto}
 .review-sheet .actions>span {flex:1;color:var(--muted)}
 .titlebar .task-link {-webkit-app-region:no-drag}
+
+.task-queue {margin:0 8px 8px;padding:6px 10px;background:var(--panel);border-radius:12px;max-height:112px;overflow:auto}
+.turn-actions {display:flex;align-items:center;gap:6px;color:var(--secondary);font-size:12px;flex-wrap:wrap}
+.turn-actions span,.turn-actions strong {flex:1;min-width:0}
+.turn-actions button {color:var(--accent);border-radius:7px;padding:4px 7px}
+.turn-actions button:hover {background:var(--soft)}
+.turn-actions button svg {width:14px;height:14px}
+.composer .turn-actions {padding:0 0 5px 6px;border-bottom:1px solid var(--line)}
+.approval .actions {flex-wrap:wrap}

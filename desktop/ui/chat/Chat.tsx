@@ -19,14 +19,30 @@ function Tool({ item }: { item: Extract<Entry, { type: "tool" }> }) {
     update_plan:"更新计划", ask_user:"询问", acceptance:"任务验收" }
   return <details className={"tool " + item.state}>
     <summary>{item.state === "active" ? <LoaderCircle className="spin"/> : item.state === "success" ? <Check/> : <X/>}
-      <span>{names[item.name] || item.name}</span><code className="truncate" title={item.label}>{item.label}</code><ChevronDown className="chevron"/>
+      <span>{(names[item.name] || item.name) + (item.skipped ? " · 已跳过" : "")}</span><code className="truncate" title={item.label}>{item.label}</code><ChevronDown className="chevron"/>
     </summary>
     {item.diff && <Patch value={item.diff} batch={item.name === "apply_patch"}/>}
     <pre>{item.output || (item.state === "active" ? "等待执行结果" : "无输出")}</pre>
   </details>
 }
 
-function Approval({ id, root, pending }: { id: string; root: string; pending: Pending }) {
+function Approval({ id, root, pending, turnId }: { id: string; root: string; pending: Pending; turnId:string }) {
+  const [change, setChange] = useState<string>()
+  if (change !== undefined) return <form className="approval" onSubmit={async e=>{
+    e.preventDefault()
+    if (change.trim()) await send({type:"steer",id,turnId,text:change,replan:true})
+  }}>
+    <h3>撤回当前请求并重新判断</h3>
+    <input autoFocus className="field" placeholder="说明新的要求…" value={change} onChange={e=>setChange(e.target.value)}/>
+    <div className="actions">
+      <button type="button" className="secondary" onClick={()=>setChange(undefined)}>返回</button>
+      <button className="primary" disabled={!change.trim()}>暂停重判</button>
+    </div>
+  </form>
+  return <RequestForm id={id} root={root} pending={pending} turnId={turnId} change={()=>setChange("")}/>
+}
+
+function RequestForm({ id, root, pending, turnId, change }: { id:string; root:string; pending:Pending; turnId:string; change:()=>void }) {
   const { request, token } = pending
   const [answer, edit] = useState("")
   const [submitted, lock] = useState(false)
@@ -39,7 +55,8 @@ function Approval({ id, root, pending }: { id: string; root: string; pending: Pe
   if (request.action === "ask") return <form className="approval" onSubmit={e => {e.preventDefault(); reply(answer)}}>
     <h3><CircleHelp/>需要你的答复</h3><p>{request.question}</p>
     <input className="field" autoFocus placeholder="输入答复…" value={answer} onChange={e => edit(e.target.value)}/>
-    <div className="actions"><button className="secondary" type="button" onClick={() => send({ type:"cancel", id })}>停止任务</button>
+    <div className="actions"><button className="secondary" type="button" onClick={() => send({ type:"cancel", id, turnId })}>停止任务</button>
+      <button type="button" className="secondary" onClick={change}>暂停重判</button>
       <button className="primary" disabled={submitted || !answer.trim()}>答复<ArrowRight/></button></div>
   </form>
   const local = request.target.startsWith(root + "/")
@@ -54,7 +71,8 @@ function Approval({ id, root, pending }: { id: string; root: string; pending: Pe
     {request.action === "budget" && <small>仅修改本次任务的额度，拒绝后结束任务。</small>}
     {request.action === "shell" && <><pre>{request.command}</pre><small>{request.background && (request.tty ? "后台伪终端 · " : "后台管道 · ")}命令未隔离，可访问工作区外的文件。超时 {request.timeout/1000} 秒。</small></>}
     {["read","list","search"].includes(request.action) && <p>结果将发送给当前模型。</p>}
-    <div className="actions"><button className="text-link" onClick={() => send({type:"cancel",id})}>停止任务</button>
+    <div className="actions"><button className="text-link" onClick={() => send({type:"cancel",id,turnId})}>停止任务</button>
+      {request.action !== "budget" && <button type="button" className="secondary" onClick={change}>暂停重判</button>}
       <button disabled={submitted} className="secondary" onClick={() => reply(false)}>拒绝</button>
       <button disabled={submitted} className="primary" onClick={() => reply(true)}><Check/>允许一次</button>
     </div>
@@ -73,9 +91,12 @@ function Composer({ chat }: { chat: Thread }) {
   const selected = source?.models.includes(model) ? model : source?.models[0]
   const shared = selected && view?.providers.some(p => p.id !== source?.id && p.ready && p.models.includes(selected))
   useEffect(() => { input.current?.focus() }, [id, chat.pending])
-  async function submit() {
+  const turnId = chat.activeTurn
+  async function submit(intent: "default" | "replan" | "queue" = "default") {
     if (sending || !text.trim()) return
     lock(true)
+    // 排队的验收命令只能随独立任务发送，不能意外替换当前任务的验收。
+    if (busy && check !== undefined) intent = "queue"
     const command = text.trim()
     if (command === "/context") {
       draft(id,"")
@@ -84,7 +105,10 @@ function Composer({ chat }: { chat: Thread }) {
       return
     }
     const compact = /^\/compact(?:\s|$)/.test(command)
-    const accepted = compact ? await send({ type:"compact", id, focus:command.slice(8).trim() }) :
+    const accepted = busy && turnId && !compact && command !== "/prune" ?
+      intent === "queue" ? await send({type:"enqueue",id,turnId,text,check:check?.trim() || undefined}) :
+        await send({type:"steer",id,turnId,text,replan:intent==="replan"}) :
+      compact ? await send({ type:"compact", id, focus:command.slice(8).trim() }) :
       command === "/prune" ? await send({ type: "prune", id }) :
       await send({ type: "send", id, text, check: check?.trim() || undefined })
     if (command === "/prune" && accepted) toast(accepted)
@@ -94,10 +118,15 @@ function Composer({ chat }: { chat: Thread }) {
     }
     lock(false)
   }
-  if (chat.pending) return <Approval id={id} root={chat.root} key={chat.pending.token} pending={chat.pending}/>
+  if (chat.pending && turnId) return <Approval turnId={turnId} id={id} root={chat.root} key={chat.pending.token} pending={chat.pending}/>
   return <div className="composer">
+    {busy && text.trim() && chat.compressing!=="manual" && <div className="turn-actions">
+      <span>{check !== undefined ? "回车加入队列" : "回车补充当前任务"}</span>
+      <button disabled={sending || check !== undefined} title="中断当前批次，按新要求继续。已完成的改动会保留" onClick={()=>submit("replan")}>暂停重判</button>
+      <button disabled={sending} title="当前任务完成后独立执行" onClick={()=>submit("queue")}>加入队列</button>
+    </div>}
     {check !== undefined && <label className="check-command">
-      <ListChecks/>本次验收
+      <ListChecks/>{busy ? "排队验收" : "本次验收"}
       <input autoFocus placeholder={mode === "full" ? "例如 npm test，自动执行" : "例如 npm test，执行前需确认"} maxLength={4096}
         value={check} onChange={e => setCheck(e.target.value)}/>
       <button className="icon" title="移除验收命令" onClick={() => setCheck(undefined)}><X/></button>
@@ -108,7 +137,7 @@ function Composer({ chat }: { chat: Thread }) {
       }}/>
     <div className="controls">
       <button className="icon" title="展开文件面板，点文件旁的 @ 引用" onClick={() => { set({tab:"files"}); toast("点击文件旁的 @ 将路径添加到输入框") }}><AtSign/></button>
-      {!busy && mode !== "read" && <button className="icon" title="设置本次验收命令" aria-pressed={check !== undefined}
+      {mode !== "read" && (!busy || (text.trim() && chat.compressing!=="manual")) && <button className="icon" title={busy ? "设置排队任务的验收命令" : "设置本次验收命令"} aria-pressed={check !== undefined}
         onClick={() => setCheck(check === undefined ? "" : undefined)}><ListChecks/></button>}
       <span className="divider"/>
       <Menu.Root><Menu.Trigger className="chip" title="选择模型" disabled={busy}>
@@ -135,8 +164,8 @@ function Composer({ chat }: { chat: Thread }) {
       </Menu.Root>
       <span className="spacer"/>
       <Context key={JSON.stringify([source?.id, selected])} chat={chat} model={selected ?? ""} draft={text}/>
-      {busy && <button title="停止任务" className="stop" onClick={() => send({ type:"cancel",id })}><Square fill="currentColor"/></button>}
-      {chat.compressing!=="manual" && (!busy || text.trim()) && <button title={busy ? "补充指令" : "发送"} className="submit" disabled={sending || !text.trim() || !selected} onClick={submit}><ArrowUp/></button>}
+      {busy && turnId && <button title="停止任务" className="stop" onClick={() => send({ type:"cancel",id,turnId })}><Square fill="currentColor"/></button>}
+      {chat.compressing!=="manual" && (!busy || text.trim()) && <button title={busy ? check !== undefined ? "发送到队列" : "补充指令" : "发送"} className="submit" disabled={sending || !text.trim() || !selected} onClick={()=>submit()}><ArrowUp/></button>}
     </div>
   </div>
 }
@@ -185,12 +214,23 @@ export function Chat({ chat }: { chat: Thread }) {
           {chat.streaming && <article><div className="author"><img src={mark}/>Pomelo</div>
             <Markdown text={chat.streaming}/></article>}
           <ContextNotice/>
-          {status === "busy" && <div className="thinking"><i className="dot busy"/>{chat.compressing ? "正在压缩上下文" : "正在处理"} · 第 {step || 1} 步</div>}
+          {status === "busy" && <div className="thinking"><i className="dot busy"/>{chat.compressing ? "正在压缩上下文" : chat.verifying ? "等待后台验证退出" : "正在处理"} · 第 {step || 1} 步</div>}
         </div>
       </div>}
     <div className="measure input-area">
       {!bottom && <button className="down" title="回到底部" onClick={() => stick(true)}><ArrowDown/></button>}
       <Activity chat={chat}/>
+      {!!chat.queue?.length && <div className="task-queue">
+        <div className="turn-actions">
+          <strong>{chat.queuePaused ? "队列已暂停" : "等待执行"} · {chat.queue.length}</strong>
+          {chat.queuePaused && status==="idle" && <button onClick={()=>send({type:"resumeQueue",id,first:chat.queue![0].id})}>恢复队列</button>}
+        </div>
+        {chat.queue.map(item=><div className="turn-actions" key={item.id}>
+          <span className="truncate" title={item.text}>{item.text}</span>
+          {item.check && <code className="truncate" title={item.check}>验收 · {item.check}</code>}
+          <button title="移出队列" onClick={()=>send({type:"dequeue",id,item:item.id})}><X/></button>
+        </div>)}
+      </div>}
       <Composer chat={chat}/>
       {fresh && <div className="shortcuts">{shortcuts.map(s => <button key={s.name} onClick={() => draft(id, s.prompt)}><s.icon/>{s.name}</button>)}</div>}
     </div>

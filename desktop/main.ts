@@ -95,7 +95,7 @@ app.whenReady().then(() => {
     const input = parsed.data
     if (!worker && input.type === "init") startWorker()
     if (input.type === "settings" || input.type === "init") return settings.handle(input, request)
-    if (settings.busy && (input.type === "send" || input.type === "compact" || input.type === "model")) throw Error("请等待供应商更新完成")
+    if (settings.busy && (input.type === "resumeQueue" || input.type === "send" || input.type === "compact" || input.type === "model")) throw Error("请等待供应商更新完成")
     if (input.type==="isolate" || input.type==="integrate") {
       const create = input.type==="isolate"
       const result = await dialog.showMessageBox(win,{

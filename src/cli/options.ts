@@ -30,6 +30,8 @@ export const help = `Pomelo ${version} · npm start -- [选项]
 /processes  后台进程   /stop <进程 ID>  停止后台命令
 /context  当前上下文   /prune  清理历史工具输出   /compact [保留重点]  压缩历史
 /tools  工具列表   /plan  进度   /clear  清空会话   /cancel  取消
+/queue  查看队列    /resume  恢复暂停的队列    /clear-queue  清空待办
+/replan <新要求>  暂停当前批次并重新判断
 /steer <补充指令>  插入当前任务    /exit  退出
 普通输入按顺序排队。授权时输入 y 仅同意本次操作，回车拒绝。`
 

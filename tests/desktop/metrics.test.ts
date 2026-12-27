@@ -173,6 +173,8 @@ test("跨供应商摘要与复核归属正确，主请求上下文和累计用�
       reportedInput:input,usage:t.record({usage:{prompt_tokens:input,completion_tokens:10,total_tokens:input+10}})})
   }
   log.record({type:"done",answer:"done"})
+  log.record({type:"turn_ended",result:{turnId:run,status:"completed",pendingJobs:0,
+    steps:{main:1,summary:1,review:1},review:"passed",acceptance:"none"}})
   log.finish("error","stale")
   expect(sizes).toEqual([134,777])
   const report=read()

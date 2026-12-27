@@ -16,10 +16,10 @@ const outputRef = /read_tool_output output_id=([a-f0-9-]{36})/
 const folded = new WeakSet<Message>()
 const readIdentities = new WeakMap<Message, string>()
 
-export function toolMessage({callId,ok,output,readIdentity}: {
-  callId: string; ok: boolean; output: string; readIdentity?: string
+export function toolMessage({callId,ok,output,readIdentity,skipped,interrupted}: {
+  callId: string; ok: boolean; output: string; readIdentity?: string; skipped?: boolean; interrupted?: boolean
 }): Message {
-  const message: Message = { role:"tool", tool_call_id:callId, content:JSON.stringify({ok,output}) }
+  const message: Message = { role:"tool", tool_call_id:callId, content:JSON.stringify({ok,output, ...(skipped ? {skipped:true} : interrupted ? {interrupted:true} : {})}) }
   if (readIdentity) readIdentities.set(message,readIdentity)
   return message
 }

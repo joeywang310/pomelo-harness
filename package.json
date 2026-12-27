@@ -1,6 +1,6 @@
 {
   "name": "pomelo-harness",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,7 +17,7 @@
     "build": "electron-vite build",
     "desktop:preview": "electron-vite preview",
     "pack:mac": "install-electron && npm run build && electron-builder --config electron-builder.yml --mac dir --arm64",
-    "test:desktop": "npm run build && node scripts/desktop/desktop-test.mjs && node scripts/desktop/navigation-test.mjs && node scripts/desktop/provider-test.mjs && node scripts/desktop/protocol-test.mjs && node scripts/desktop/stream-test.mjs && node scripts/desktop/cc-test.mjs && node scripts/desktop/log-test.mjs && node scripts/desktop/runtime-test.mjs && node scripts/desktop/context-test.mjs && node scripts/desktop/delivery-test.mjs",
+    "test:desktop": "npm run build && node scripts/desktop/desktop-test.mjs && node scripts/desktop/navigation-test.mjs && node scripts/desktop/provider-test.mjs && node scripts/desktop/protocol-test.mjs && node scripts/desktop/stream-test.mjs && node scripts/desktop/cc-test.mjs && node scripts/desktop/log-test.mjs && node scripts/desktop/runtime-test.mjs && node scripts/desktop/context-test.mjs && node scripts/desktop/delivery-test.mjs && node scripts/desktop/turn-test.mjs",
     "test:desktop:live": "npm run build && node scripts/desktop/live-desktop.mjs",
     "test:context:live": "npm run build && node scripts/desktop/context-lab/run.mjs",
     "test:context:report": "node scripts/desktop/context-lab/report.mjs"

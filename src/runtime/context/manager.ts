@@ -73,6 +73,13 @@ export class ContextManager {
     return turn
   }
 
+  // 保留已闭合的工具回执，标清未交付候选，避免摘要把它识别成已交付文本。
+  interrupt(id: string) {
+    const turn = this.turns.at(-1)
+    if (turn?.id !== id) return
+    turn.messages.push({ role:"user", content:"[Runtime] This task ended without delivery. Treat prior drafts as unverified. Recheck effects before continuing." })
+  }
+
   project(turn?: Turn) {
     const messages: Message[] = [{ role:"system", content:this.system }]
     if (this.prefix) messages.push(reference(this.prefix))

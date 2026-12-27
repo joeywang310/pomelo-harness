@@ -4,6 +4,10 @@ import { renderOutput, estimate } from "./output/render"
 import type { OutputStore } from "./output/store"
 import { ApprovalDenied, captureLimit, clip } from "../tools/shared"
 
+export class Replan extends Error {
+  constructor() { super("用户要求暂停并重新判断任务") }
+}
+
 interface Job {
   call: ToolCall
   args: unknown
@@ -18,6 +22,8 @@ export interface Outcome {
   args: unknown
   ok: boolean
   refused?: boolean
+  skipped?: boolean
+  interrupted?: boolean
   command?: CommandState
   readIdentity?: string
   output: string
@@ -83,6 +89,7 @@ export async function schedule(calls: ToolCall[], tools: Registry, signal: Abort
     emit?.({ type: "call", name, args, callId, lane, groupParallel: executed ? running.get(group) : undefined, position: positions.get(call), executed,
       queueMs: Math.round(performance.now() - queued), parallel: executed ? active : undefined })
     let ok = true
+    let skipped = false, interrupted = false
     let refused = false
     let command: CommandState | undefined
     let readIdentity: string | undefined
@@ -94,17 +101,20 @@ export async function schedule(calls: ToolCall[], tools: Registry, signal: Abort
     } catch (e) {
       ok = false
       refused = e instanceof ApprovalDenied || !tools.has(name)
-      raw = String(e)
+      interrupted = signal.reason instanceof Replan
+      skipped = interrupted && !executed
+      raw = skipped ? "Skipped before start. Reconsider the new user instruction." :
+        interrupted ? "Interrupted by new instruction. Check for partial effects before proceeding." : String(e)
     }
     // 存储有上限。原始命令还在流入时，进程层就要限制累积量，避免海量日志占满内存。
     const captured = clip(raw, captureLimit)
     const output = renderOutput(name, captured, allowance, tools.outputs, { owner })
-    results.set(call, { callId, name, args, ok, output, refused, command, readIdentity })
+    results.set(call, { callId, name, args, ok, output, refused, skipped, interrupted, command, readIdentity })
     if (executed) {
       active--
       running.set(group,running.get(group)!-1)
     }
-    emit?.({ type: "tool", callId, name, ok, output, refused, cancelled: signal.aborted && !ok,
+    emit?.({ type: "tool", callId, name, ok, output, refused, skipped, cancelled: signal.aborted && !ok && !skipped,
       rawChars: executed ? raw.length : undefined, truncated: raw !== output,
       captureClipped: captured !== raw, outputClipped: captured !== output,
       rawTokens: executed ? estimate(raw) : undefined, sentTokens: estimate(output) })

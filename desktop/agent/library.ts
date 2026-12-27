@@ -45,6 +45,7 @@ export class Library {
     `)
     for (const row of this.db.prepare("SELECT body FROM threads").all()) {
       const chat: Thread = JSON.parse(String(row.body))
+      if (chat.queue?.length) chat.queuePaused = true
       chat.providerId ??= "@local" // 旧版会话使用本地来源，新增供应商不能挪用历史上下文。
       this.chats.set(chat.id, chat)
       if (identifyTurns(chat.entries)) this.persist(chat)
@@ -170,7 +171,7 @@ export class Library {
 
   persist(chat: Thread) {
     // pending 包含待确认的命令或问题，只在内存中有效。不要把授权 token 写进数据库。
-    const { pending, running, context, streaming, compressing, contextNotice, ...visible } = chat
+    const { activeTurn, verifying, pending, running, context, streaming, compressing, contextNotice, ...visible } = chat
     this.db.prepare("INSERT OR REPLACE INTO threads VALUES (?, ?)").run(chat.id, JSON.stringify(visible))
     this.chats.set(chat.id, chat)
   }

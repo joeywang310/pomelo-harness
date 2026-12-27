@@ -8,7 +8,7 @@
 
 | 先看什么 | 实现入口 | 可复现的行为 |
 |---|---|---|
-| 一个任务何时进入下一轮 | [Session.task](../src/runtime/session.ts) · [系统提示](../src/runtime/prompt.ts) | [排队、插话、取消和验收](../tests/runtime/runtime.test.ts) |
+| 一个任务何时进入下一轮 | [TurnRuntime.loop](../src/runtime/turn.ts) · [系统提示](../src/runtime/prompt.ts) | [排队、插话、取消和验收](../tests/runtime/runtime.test.ts) |
 | 哪些工具能并发，谁先回填 | [注册工作区](../src/tools/index.ts) · [schedule](../src/runtime/scheduler.ts) | [强制后发先至，检查写入顺序和结果 ID](../tests/runtime/scheduler.test.ts) |
 | 长输出和任务预算 | [裁剪](../src/runtime/output/render.ts) · [回读](../src/runtime/output/store.ts) · [计量](../src/runtime/budget/meter.ts) | [三种模型协议的费用与限额](../tests/runtime/budget.test.ts) |
 | 删除、清理、压缩与重启 | [消息投影](../src/runtime/context/manager.ts) · [预算与压缩流程](../src/runtime/context/run.ts) · [检查点](../desktop/agent/context-store.ts) | [上下文测试](../tests/runtime/compaction.test.ts) · [桌面端到端回归](../scripts/desktop/context-test.mjs) |
@@ -22,7 +22,7 @@
 
 ## Agent Loop
 
-`Session.submit` 在一个会话内串行消费任务队列。每项任务有自己的步数、时长、Token、费用、工具计数和完成度状态。不同会话可同时运行。CLI 和桌面默认每项任务最多 32 次模型请求，单独嵌入 `Session` 且省略步数时为 12 次。
+[Session](../src/runtime/session.ts) 串行消费任务队列，[TurnRuntime](../src/runtime/turn.ts) 负责从一次任务开始到结束。桌面在 [Agent](../desktop/agent/agent.ts) 层排队，逐项建立独立的日志与验收上下文，CLI 直接使用 Session 队列。详见 [v0.13](v0.13.md)。每项任务有自己的步数、时长、Token、费用、工具计数和完成度状态。不同会话可同时运行。CLI 和桌面默认每项任务最多 32 次模型请求，单独嵌入 `Session` 且省略步数时为 12 次。
 
 ```mermaid
 flowchart TD
@@ -44,13 +44,13 @@ flowchart TD
     Final --> |有| Model
     Final --> |无| Done[发送最终回答]
     Retry --> Model
-    Model --> |超时或额度不足且未追加| Stop[停止，清空待执行队列]
+    Model --> |超时或额度不足且未追加| Stop[停止，交互队列暂停]
     Local --> |受阻或重试耗尽| Stop
     Check --> |拒绝或第三次失败| Stop
     Review --> |受阻或复核格式不合法| Stop
 ```
 
-- 桌面运行中发送的文字进入 `steer`。CLI 的普通输入排队，`/steer` 才会补充到当前任务。插话只在完整轮次之间加入，避免拆散模型调用与工具结果。
+- 桌面运行中发送的文字进入 `steer`。CLI 的普通输入排队，`/steer` 才会补充到当前任务。普通插话在下一次主请求时加入。暂停重判会先撤回当前工具批次，补齐回执再加入新要求。
 - 一步可以有多个工具调用。模型输出不完整、调用 ID 重复或单轮超过 128 项时不会执行本批。单个工具出错则返回失败结果，继续处理其他调用。
 - 停止会中断模型请求、等待中的问题、联网请求和进程。取消后尚未启动的工具仍有对应的失败结果。已完成的修改保留。任务出错或取消时释放资源，不自动重放工具。
 - [离线示例](../src/examples/offline.ts) 在临时目录内把 41 改成 42。第二轮故意提前回答，宿主检查文件后退回，第四轮才交付。桌面[运费示例](../desktop/agent/project.ts) 可用 `node verify.mjs` 核验 49、50、51 元三个边界。

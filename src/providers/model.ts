@@ -33,7 +33,7 @@ export type ToolCall = NonNullable<Reply["tool_calls"]>[number]
 export type Lane = "read" | "search" | "network" | "exclusive"
 
 // 后台命令启动后可能晚于工具返回才退出。完成度检查只持有状态引用，不保留日志或进程句柄。
-export type CommandState = Readonly<{ command: string; status: string }>
+export type CommandState = Readonly<{ command: string; status: string; verification?: boolean; id?: string }>
 export type TrackCommand = (state: CommandState) => void
 
 // 仅供本地去重使用。每次读取单独记录版本，避免并行调用互相覆盖。

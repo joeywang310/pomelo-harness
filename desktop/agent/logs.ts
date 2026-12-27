@@ -82,6 +82,8 @@ export class RunLog {
     return typeof preview === "string" ? prefix(preview,320).replace(/\s+/g, " ") : "长内容，点击查看详情"
   }
 
+  private answer = ""
+
   private begin(kind: LogItem["kind"], label: string, note: string, input: string, fields: Partial<LogItem> = {}) {
     const item: LogItem = { id: 0, run: this.run, step: this.step, kind, label: this.clean(label),
       note: this.clean(note), started: Date.now(), state: "active", ...fields }
@@ -96,6 +98,7 @@ export class RunLog {
   }
 
   start(prompt: string, provider: string, model: string, mode: string, maxSteps: number, check?: string) {
+    this.answer = ""
     this.run = randomUUID()
     this.step = 0
     this.review = false
@@ -147,13 +150,18 @@ export class RunLog {
       if (item) {
         Object.assign(item, { rawChars: event.rawChars, sentChars: output.length, rawTokens: event.rawTokens,
           sentTokens: event.sentTokens, captureClipped: event.captureClipped, outputClipped: event.outputClipped, truncated: event.truncated, refused: event.refused })
-        this.end(item, ok ? "success" : cancelled || event.cancelled ? "cancelled" : "error", this.encode({ callId, ok, output }))
+        this.end(item, ok ? "success" : cancelled || event.cancelled || event.skipped ? "cancelled" : "error", this.encode({ callId, ok, output }))
       }
       this.tools.delete(callId)
     }
     if (event.type === "retry") this.message("retry", event.source === "review" ? "复核退回" :
       event.source === "completion" ? "完成度检查退回" : "验收失败，返回模型", event.reason, "error", event.source)
-    if (event.type === "done") this.finish("success", event.answer)
+    if (event.type === "done") this.answer = event.answer
+    if (event.type === "turn_ended") {
+      const r = event.result
+      this.finish(r.status === "completed" ? "success" : r.status === "cancelled" ? "cancelled" : "error",
+        r.status === "cancelled" ? "已停止任务，已执行的改动仍保留。" : r.reason ?? this.answer, r)
+    }
   }
 
   message(kind: "retry" | "steer" | "result", title: string, text: string, state: State = "success", retrySource?: LogItem["retrySource"]) {
@@ -175,14 +183,14 @@ export class RunLog {
     }
   }
 
-  finish(state: State, text: string) {
+  finish(state: State, text: string, turn?: import("../../src").TurnResult) {
     if (!this.task) return
     if (this.current) this.end(this.current, state, this.encode({ text }))
     for (const item of this.tools.values()) this.end(item, state, this.encode({ text }))
     this.tools.clear()
     const title = state === "success" ? "最终回答" : state === "cancelled" ? "任务已停止" : "任务失败"
     this.message("result", title, text, state)
-    this.end(this.task, state, this.encode({ steps: this.step, usage: this.stats, notice: this.notice, result: text }))
+    this.end(this.task, state, this.encode({ steps: this.step, usage: this.stats, notice: this.notice, result: text, turn }))
     this.current = this.task = undefined
   }
 }

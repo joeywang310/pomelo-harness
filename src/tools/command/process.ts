@@ -87,17 +87,18 @@ export function processTools(tools: ToolSet, fs: Paths) {
   if (policy.shell || policy.approve) {
     const start = backgroundTools(tools, cwd, policy)
     tools.set("shell", tool(
-      "Run /bin/sh in the project. Foreground timeout 60s (max 300s). Use background for servers or stdin (default 30 min, max 24h), tty for interactive terminals. Read status via process_output.",
+      "Run /bin/sh in the project. Foreground timeout 60s (max 300s). Use background for servers or stdin (default 30 min, max 24h), tty for interactive terminals. Set verification=true on background tests/builds that must exit successfully before delivery. Read status via process_output.",
       z.strictObject({
         command: z.string().min(1).max(32000), timeout_ms: z.int().min(100).max(86_400_000).optional(),
-        background: z.boolean().optional(), tty: z.boolean().optional(), yield_ms: z.int().min(0).max(10000).optional()
+        background: z.boolean().optional(), verification: z.boolean().optional(), tty: z.boolean().optional(), yield_ms: z.int().min(0).max(10000).optional()
       }),
-      async ({ command, timeout_ms, background = false, tty = false, yield_ms = 250 }, signal, track) => {
+      async ({ command, timeout_ms, background = false, verification = false, tty = false, yield_ms = 250 }, signal, track) => {
+        if (verification && !background) throw Error("verification requires background: true")
         if (tty && !background) throw Error("tty requires background: true")
         const timeout = timeout_ms ?? (background ? 1_800_000 : 60_000)
         if (!background && timeout > 300_000) throw Error("Foreground timeout exceeds 300s")
         if (!policy.shell) await authorize(policy, { action: "shell", target: cwd, command, timeout, background, tty }, signal)
-        if (background) return start(command, timeout, tty, yield_ms, signal, track)
+        if (background) return start(command, timeout, tty, yield_ms, verification, signal, track)
         return await shell(command, cwd, signal, timeout, captureLimit) || "(exit 0, no output)"
       }))
   }

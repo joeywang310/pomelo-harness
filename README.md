@@ -1,8 +1,8 @@
-# Pomelo Harness · V0.12.0
+# Pomelo Harness · V0.13.0
 
-一个用 TypeScript 编写的本地编程 Agent。桌面端用 Electron 和 React，命令行用 Bun，共享同一个 [Agent Loop](src/runtime/session.ts)。
+一个用 TypeScript 编写的本地编程 Agent。桌面端用 Electron 和 React，命令行用 Bun，共享同一个 [Agent Loop](src/runtime/turn.ts)。
 
-[v0.12 使用与验收](docs/v0.12.md) · [v0.9 开发进度与迭代规划](docs/roadmap.md)
+[v0.13 任务控制与验收](docs/v0.13.md) · [v0.12 使用与验收](docs/v0.12.md) · [v0.9 开发进度与迭代规划](docs/roadmap.md)
 
 [技术方案与代码审阅路线](docs/design.md) · [上下文管理技术方案与主流 Agent 对照](docs/context-management.md) · [开源 Agent 调度对比与工具差距](docs/agent-comparison.md) · [桌面审批](desktop/agent/agent.ts) · [执行日志](desktop/agent/logs.ts)
 
@@ -19,6 +19,7 @@
 | V0.10 | [任务审阅](docs/v0.12.md)、文件快照、反向差异和按文件撤销 |
 | V0.11 | 暂时排除与恢复对话、固定决定、中断后核对并生成续办草稿 |
 | V0.12 | Git 工作树隔离、合入预览、冲突检查、归档与真实仓库评测 |
+| V0.13 | 任务独立运行、暂停重判、队列恢复、后台验证和复核步数预留 |
 
 点击每轮提问旁的「任务」查看文件与验收，切到「上下文与固定决定」管理本轮历史。标题栏的「隔离任务」可从当前提交创建独立的 Git 工作区。
 
@@ -30,13 +31,13 @@
 npm ci
 npm run demo:offline               # 无需模型或密钥，演示验收失败后继续修正
 npm run desktop                    # 开发模式，首次需要下载 Electron
-npm run pack:mac                   # 生成 release/0.12.0/mac-arm64/Pomelo.app
+npm run pack:mac                   # 生成 release/0.13.0/mac-arm64/Pomelo.app
 npm start -- --cwd /path/to/repo   # 在指定目录启动 CLI，省略 --cwd 使用当前目录
 ```
 
 打开桌面版后先配置模型。选「试用示例项目」会在独立目录创建带初始提交的 Git 仓库。检查预填任务，通过输入框旁的清单按钮指定 `node verify.mjs`，发送后可逐次核对文件差异和验收结果。
 
-用 ⌘O 打开项目，粘贴带 `[id]` 的绝对路径，或点文件旁的 @ 引用。⌘N 新会话，⌘K 搜索，⌘S 保存，⌘, 设置。任务运行时发送的新要求会加入下一轮。
+用 ⌘O 打开项目，粘贴带 `[id]` 的绝对路径，或点文件旁的 @ 引用。⌘N 新会话，⌘K 搜索，⌘S 保存，⌘, 设置。任务运行时，回车在下一次推理补充要求。选择「暂停重判」可跳过当前批次尚未启动的操作，选择「加入队列」会在当前任务正常结束后独立执行。已经写入的内容会保留。
 
 ## 模型与搜索
 
@@ -163,8 +164,10 @@ npm start -- --write --check "npm test" --max-tools 30 --max-time-ms 600000
 | `/context` · `/prune` · `/compact [保留重点]` | 查看消息估算、清理工具结果、调用当前模型压缩历史。CLI 仅在本次进程中保留上下文 |
 | `--context-window 128000` · `--no-auto-prune` · `--no-auto-compact` | 设定单次请求窗口、关闭自动清理、关闭自动压缩与溢出恢复 |
 | `/steer 补充要求` | 插入当前任务。普通输入排队，审批时输入 y 或 yes 同意一次 |
+| `/replan 新要求` | 中断当前批次并按新要求继续，保留已执行的改动 |
+| `/queue` · `/resume` · `/clear-queue` | 查看待办、恢复暂停的队列、清空待办 |
 | `/processes` · `/stop <id>` | 列出会话内进程、停止指定后台命令 |
-| `/cancel` · `/clear` · `/exit` | 取消并清队列、清空闲会话、退出 |
+| `/cancel` · `/clear` · `/exit` | 取消任务（交互模式暂停队列）、清空闲会话及队列、退出 |
 | `--read-only` · `--write` · `--allow-shell` · `--allow-web` | 只读，或分别允许免确认项目写入、执行任意命令、访问公网 |
 | `--full-access` | 完全权限，不能与 `--read-only` 同用 |
 | `-p "任务"` · `--max-steps 32` · `--concurrency 4` | 单任务后退出、推理步数、只读工具并发数 1～16 |

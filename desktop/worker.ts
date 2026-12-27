@@ -213,7 +213,19 @@ async function handle(input: Input) {
       agents.delete(id)
       library.persist(chat)
     }
-    if (input.type === "send" || input.type === "compact") {
+    if (input.type === "steer" || input.type === "enqueue") {
+      const agent = agents.get(id)
+      if (!agent) throw Error("原任务已结束，请重新发送")
+      if (input.type === "steer") agent.steer(input.text,input.turnId,input.replan)
+      else agent.enqueue(input.text,input.turnId,input.check)
+      return
+    }
+    if (input.type === "dequeue") {
+      chat.queue = chat.queue?.filter(item => item.id !== input.item)
+      if (!chat.queue?.length) chat.queuePaused = false
+      library.persist(chat)
+    }
+    if (input.type === "send" || input.type === "compact" || input.type === "resumeQueue") {
       const manual = input.type === "compact"
       if (manual && (chat.status !== "idle" || !chat.entries.length)) throw Error("需要有已完成的会话才能压缩")
       const source = library.sources.get(chat.providerId ?? library.defaultId)
@@ -226,17 +238,17 @@ async function handle(input: Input) {
         chat.context = { tokens, pruned: chat.context?.pruned }
         publish()
       }), library, library.search))
-      const running = chat.status !== "idle"
-      const task = input.type === "compact" ? agent.run(input.focus ?? "",undefined,true) : agent.run(input.text,input.check)
-      if (running) await task
-      else {
-        tasks.add(task)
-        task.finally(() => tasks.delete(task))
-      }
+      if (chat.status !== "idle") throw Error("已有任务运行，请选择补充或排队")
+      if (input.type === "resumeQueue" && (chat.queue?.[0]?.id !== input.first ||
+          (chat.mode === "read" && chat.queue.some(item=>item.check)))) throw Error("请核对队列和验收权限")
+      const task = input.type === "compact" ? agent.run(input.focus ?? "",undefined,true) :
+        input.type === "resumeQueue" ? agent.run("",undefined,false,input.first) : agent.run(input.text,input.check)
+      tasks.add(task)
+      task.then(()=>tasks.delete(task),()=>tasks.delete(task))
       return
     }
     if (input.type === "stopProcess") await agents.get(id)?.stopProcess(input.processId)
-    if (input.type === "cancel") agents.get(id)?.stop()
+    if (input.type === "cancel") agents.get(id)?.stop(input.turnId)
     if (input.type === "reply") agents.get(id)?.respond(input.token, input.answer)
   }
   publish()

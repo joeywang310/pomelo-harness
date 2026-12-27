@@ -1,3 +1,4 @@
+import { setTimeout as wait } from "node:timers/promises"
 import { z } from "zod"
 import type { CommandState } from "../providers/model"
 import type { Outcome } from "./scheduler"
@@ -22,6 +23,7 @@ export class Completion {
   private failures = new Set<string>()
   private refused = new Set<string>()
   private commands = new Set<CommandState>()
+  private exits = new Map<string,string>()
   private attempts = 0
   private actions = 0
 
@@ -32,12 +34,34 @@ export class Completion {
       if (command.status === "running") continue
       this.commands.delete(command)
       const key = "shell " + command.command
-      if (command.status === "exit 0") this.failures.delete(key)
-      else if (command.status !== "stopped") this.failures.add(key)
+      if (command.status === "exit 0") {
+        this.failures.delete(key)
+        this.exits.delete(key)
+      } else if (command.status !== "stopped" || command.verification) {
+        this.failures.add(key)
+        this.exits.set(key, command.status)
+      }
     }
   }
 
-  observe({ name, args, ok, refused, command }: Outcome) {
+  get running() { return [...this.commands].filter(c=>c.status === "running").length }
+  get verifying() { return [...this.commands].filter(c=>c.verification && c.status === "running").length }
+
+  async waitForVerification(signal: AbortSignal) {
+    // 不等待服务退出。验证命令有自己的进程超时，这里另设交付等待上限。
+    const deadline = performance.now() + 120_000
+    while (this.verifying) {
+      if (performance.now() >= deadline) throw Error("后台验证等待超过 120 秒，未确认结果。")
+      try { await wait(50, undefined, { signal }) }
+      catch (error) { signal.throwIfAborted(); throw error }
+    }
+  }
+
+  observe({ name, args, ok, refused, command, interrupted }: Outcome) {
+    if (interrupted) {
+      if (command?.verification) this.commands.add(command)
+      return
+    }
     this.actions++
     this.collectExits()
     if (command) {
@@ -71,6 +95,7 @@ export class Completion {
       name === "apply_patch" ? "patch " + patchPaths(input?.patch) :
       name === "update_plan" ? "update_plan" : undefined
     if (!key) return
+    this.exits.delete(key)
     if (ok) this.failures.delete(key)
     else this.failures.add(key)
   }
@@ -93,7 +118,7 @@ export class Completion {
     if (pending.length) issues.push("Unfinished plan: " + pending.join(", "))
     if (this.omitted.size) issues.push("Dropped steps without a reason: " + [...this.omitted].join(", "))
     // 上一轮工具消息已经包含错误详情。不要把命令输出作为新用户指令再转发一次。
-    for (const key of this.failures) issues.push(JSON.stringify(key) + " failed")
+    for (const key of this.failures) issues.push(JSON.stringify(key) + " failed" + (this.exits.has(key) ? " (" + this.exits.get(key) + ")" : ""))
     if (!issues.length) return
     return clip(issues.join("\n"), 3000) +
       "\nFinish the work and update_plan. For a superseded step or an expected failure supply reason and exact resolved keys. Never repeat denied operations. Mark blocked if you cannot proceed."

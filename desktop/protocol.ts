@@ -39,7 +39,11 @@ export const command = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("contextWindow"), providerId: text.max(64), model: text.max(200), size: windowSize.optional() }),
   z.strictObject({ type: z.literal("rename"), id, text: text.max(100) }),
   z.strictObject({ type: z.literal("send"), id, text, check: text.max(4096).optional() }),
-  z.strictObject({ type: z.literal("cancel"), id }),
+  z.strictObject({ type: z.literal("cancel"), id, turnId: id }),
+  z.strictObject({ type: z.literal("steer"), id, turnId: id, text, replan: z.boolean() }),
+  z.strictObject({ type: z.literal("enqueue"), id, turnId: id, text, check: text.max(4096).optional() }),
+  z.strictObject({ type: z.literal("resumeQueue"), id, first: id }),
+  z.strictObject({ type: z.literal("dequeue"), id, item: id }),
   z.strictObject({ type: z.literal("stopProcess"), id, processId: id }),
   z.strictObject({ type: z.literal("reply"), id, token: id, answer: z.union([text, z.boolean()]) }),
   z.strictObject({ type: z.literal("mode"), id, mode: permission }),
@@ -61,10 +65,14 @@ export type Input = Command | { type: "folder"; root: string } | { type: "shutdo
   | { type: "checkSettings" } | { type: "configure"; config: Config; activate?: string; initial?: boolean; invalid?: boolean }
 export type Entry =
   | { type: "user" | "assistant" | "note" | "error" | "warning"; text: string; turnId?: string; excluded?: boolean; decision?: string }
-  | { type: "tool"; name: string; label: string; output: string; state: "active" | "success" | "error"; diff?: string; uncertain?:boolean }
+  | { type: "tool"; name: string; label: string; output: string; state: "active" | "success" | "error"; diff?: string; skipped?:boolean; uncertain?:boolean }
 export type Pending = { token: string; request: Request | { action: "ask"; question: string } }
 
 export interface Thread {
+  activeTurn?: string
+  verifying?: number
+  queue?: { id: string; text: string; check?: string }[]
+  queuePaused?: boolean
   isolation?: import("./agent/isolation").Isolation
   archived?: boolean
   streaming?: string
