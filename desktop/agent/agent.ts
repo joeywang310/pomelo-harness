@@ -113,6 +113,7 @@ export class Agent {
           summaryTarget: target => this.library.summaryTarget(c.providerId ?? "@local",chosen,target),
           checkpoint: record => this.library.contexts.insert(c.id,record),
           model, tools, maxSteps: this.preset.maxSteps, previous,
+          continuous:this.preset.continuous, retryTransient:this.preset.retryTransient,
           limits: this.preset.limits, concurrency: this.preset.concurrency, review: this.preset.review,
           price: this.preset.prices?.find(p => p.providerId === c.providerId && p.model === chosen)?.price,
           extend: async (target, signal) => await this.wait({ action: "budget", target }, signal) === true,
@@ -153,6 +154,7 @@ export class Agent {
       }
       this.active.clear()
       c.pending = undefined
+      c.progress = undefined
       c.streaming = undefined
       c.compressing = undefined
       c.activeTurn = undefined
@@ -268,6 +270,15 @@ export class Agent {
   private record(event: Event) {
     this.log.record(event, this.stopped)
     const c = this.chat
+    if (event.type === "task_checkpoint") {
+      const entry = c.entries.findLast(e=>e.type==="user" && e.turnId===event.checkpoint.turnId)
+      if (entry?.type==="user") entry.checkpoint = event.checkpoint
+      c.progress = event.checkpoint.phase
+      this.notify(c)
+      return
+    }
+    // 进度已随检查点保存，不新增对话消息，也不打断正在显示的模型输出。
+    if (event.type === "commentary") return
     if (event.type !== "usage") c.streaming = undefined
     if (event.type === "prune" && c.context) c.context.pruned = (c.context.pruned ?? 0) + event.result.saved
     if (event.type === "verifying") c.verifying = event.count
@@ -283,6 +294,7 @@ export class Agent {
       c.contextNotice = { text:reasons[reason] + " · " + before.toLocaleString("en-US") + " → " + after.toLocaleString("en-US") + " Token" }
     }
     if (event.type === "call") {
+      c.progress = "执行 "+event.name
       const args = event.args as Record<string, unknown> | null
       // 项目内只显示相对路径，让人一眼看到文件名。外部绝对路径保留完整上下文。
       const raw = typeof args?.path === "string" ? args.path : ""

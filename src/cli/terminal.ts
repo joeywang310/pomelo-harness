@@ -84,6 +84,7 @@ export function terminal() {
         break
       case "compacted": console.error("已压缩上下文 ·",event.record.before,"→",event.record.after,"Token"); break
       case "prune": console.error("自动清理工具结果，约节省",event.result.saved,"Token"); break
+      case "commentary":
       case "notice": console.error(display(event.text)); break
       case "retry": console.error("验收未通过", display(clip(event.reason, 800))); break
       case "done": console.log(display(event.answer)); break

@@ -21,6 +21,7 @@ export const permission = z.enum(["read", "ask", "full"])
 export const agentPreset = z.strictObject({
   mode: permission, maxSteps: z.int().min(1).max(128),
   concurrency: z.int().min(1).max(16).optional(), review: z.boolean().optional(),
+  continuous: z.boolean().optional(), retryTransient: z.boolean().optional(),
   limits: limitsSchema.optional(),
   prices: z.array(z.strictObject({
     providerId: z.union([providerId, z.literal("@local")]), model: modelId, price: priceSchema

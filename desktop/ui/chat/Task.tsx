@@ -23,6 +23,24 @@ export function Task(props:Props) {
   </Dialog.Root>
 }
 
+const outcomes = { none:"未启用", pending:"待确认", passed:"已通过", failed:"未通过" }
+
+function Checkpoint({point}:{point:NonNullable<Report["checkpoint"]>}) {
+  const { steps, goals, milestones } = point
+  return <>
+    <h4>任务检查点 · {point.phase}</h4>
+    <p>主请求 {steps.main} · 压缩 {steps.summary} · 复核 {steps.review} · 工具 {point.tools} · {point.tokens.toLocaleString()} Token
+      {point.costUSD !== undefined && " · 约 $"+point.costUSD.toFixed(4)}</p>
+    <p>验收{outcomes[point.acceptance]} · 复核{outcomes[point.review]} · 重试 {point.retries} · 调整方案 {point.replans}</p>
+    {goals.length > 1 && <details open><summary>用户目标 · {goals.length}</summary>
+      {goals.map((goal,i)=><p key={i}><strong>{goal.status==="verified" ? "已复核" :
+        goal.status==="superseded" ? "已变更" : goal.evidence ? "待完成" : "未复核"}</strong> · {goal.text}
+        {goal.evidence && <><br/>{goal.evidence}</>}</p>)}
+    </details>}
+    {!!milestones.length && <details><summary>近期进展</summary><pre>{milestones.join("\n")}</pre></details>}
+  </>
+}
+
 function Panel({id,turnId,excluded,decision,close}:Props & {close:()=>void}) {
   const mode = useUI(s=>s.view?.chat?.mode)
   const [report,show] = useState<Report>()
@@ -63,6 +81,7 @@ function Panel({id,turnId,excluded,decision,close}:Props & {close:()=>void}) {
       {report && <blockquote>{report.prompt}</blockquote>}
       {pending && <p>正在核对磁盘…</p>}
       {!context && report && <>
+        {report.checkpoint && <Checkpoint point={report.checkpoint}/>}
         <h4>文件变更 · {report.files.length}</h4>
         {report.files.map(f=><button className="revision" key={f.path} aria-pressed={selected?.path===f.path}
           onClick={()=>refresh(f.path)}>

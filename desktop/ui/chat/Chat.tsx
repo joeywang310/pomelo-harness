@@ -214,7 +214,7 @@ export function Chat({ chat }: { chat: Thread }) {
           {chat.streaming && <article><div className="author"><img src={mark}/>Pomelo</div>
             <Markdown text={chat.streaming}/></article>}
           <ContextNotice/>
-          {status === "busy" && <div className="thinking"><i className="dot busy"/>{chat.compressing ? "正在压缩上下文" : chat.verifying ? "等待后台验证退出" : "正在处理"} · 第 {step || 1} 步</div>}
+          {status === "busy" && <div className="thinking"><i className="dot busy"/>{chat.compressing ? "正在压缩上下文" : chat.verifying ? "等待后台验证退出" : chat.progress ?? "正在处理"} · 第 {step || 1} 步</div>}
         </div>
       </div>}
     <div className="measure input-area">

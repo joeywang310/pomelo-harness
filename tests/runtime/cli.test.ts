@@ -146,13 +146,13 @@ test("CLI tool opt-ins and budget validation happen before any remote side effec
     })
   } })
   try {
-    for (const flags of [["--read-only", "--allow-web"], ["--max-tokens", "50"], ["--concurrency", "0"],
+    for (const flags of [["--read-only", "--allow-web"], ["--max-tokens", "50"], ["--concurrency", "0"], ["--profile", "unknown"],
       ["--max-cost", "1"], ["--price-input", "-2", "--price-output", "1"]]) {
       const result = await cli(server.url.href, [...flags, "-p", "go"])
       expect(result.code).toBe(1)
     }
     expect(requests).toHaveLength(0)
-    const { out, err, code } = await cli(server.url.href, ["--allow-web", "--concurrency", "2", "--max-cost", "1",
+    const { out, err, code } = await cli(server.url.href, ["--profile","quick","--retry-transient","--allow-web", "--concurrency", "2", "--max-cost", "1",
       "--price-input", "2", "--price-output", "4", "-p", "go"])
     expect(code).toBe(0)
     expect(out.trim()).toBe("web ready")

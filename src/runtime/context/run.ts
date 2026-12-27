@@ -1,3 +1,5 @@
+import { setTimeout as wait } from "node:timers/promises"
+import { TransientResponse } from "../../providers/transient"
 import { randomUUID } from "node:crypto"
 import type { Message, Model } from "../../providers/model"
 import type { ObserveHttp } from "../../providers/trace"
@@ -24,6 +26,7 @@ export interface SummaryTarget {
 export interface Invocation {
   model: Model
   maxSteps?: number
+  retryTransient?: boolean
   price?: Price
   emit?: (event: Event) => void
   observe?: ObserveHttp
@@ -47,6 +50,8 @@ function requiredInput(messages: Message[], start: number, payload: object) {
 }
 
 export class ContextRun {
+  reminder?: string
+  private retries = 0
   private step = 0
   private policy: ContextBudget
   private softFailed = false
@@ -165,7 +170,7 @@ export class ContextRun {
     return record
   }
 
-  async request(turn: Turn, review?: { check: boolean }) {
+  async request(turn: Turn, review?: { check: boolean; goals?: string }) {
     const { policy, signal, options } = this
     let cleaned = false, recovered = false, attempts = 0, summarized = false
     while (true) {
@@ -174,8 +179,9 @@ export class ContextRun {
       if (!review) this.collect?.()
       const { messages, start } = review ? { start:1, messages:[
         { role:"system", content:reviewPrompt }, ...turn.messages,
-        { role:"user", content:review.check ? "Acceptance passed or no command configured. Review now." : "Review now." }
+        { role:"user", content:(review.check ? "Acceptance passed. Review now." : "Review now.") + (review.goals ? "\n"+review.goals : "") }
       ] as Message[] } : this.memory.project(turn)
+      if (!review && this.reminder) messages[0].content += "\n[Runtime] "+this.reminder
       // 只投影到本轮用户消息。保留原始消息，避免摘要和下一轮重复保存固定项。
       const decisions = options.decisions?.()
       const request = messages[start]
@@ -218,9 +224,18 @@ export class ContextRun {
         signal.throwIfAborted()
         // 允许离线 Model 不调用传输层，仍然计入步数。
         startStep()
+        this.reminder = undefined
         return reply
       } catch (error) {
         signal.throwIfAborted()
+        if (options.retryTransient && error instanceof TransientResponse && this.retries < 2) {
+          startStep()
+          const delay = error.delay(this.retries)
+          if (delay === undefined || this.remaining < this.reserved(!!review)) throw error
+          options.emit?.({type:"recovering", status:error.status, attempt:++this.retries, delay})
+          await wait(delay,undefined,{signal})
+          continue
+        }
         if (error instanceof RebuildContext || error instanceof NeedsCompaction) {
           // 在 meter.prepare 内退出，适配器尚未发出 HTTP，不消耗调用名额。
           if (error instanceof RebuildContext) continue

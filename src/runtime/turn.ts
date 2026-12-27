@@ -1,7 +1,10 @@
+import { TaskGoal, type Goal } from "./goals"
+import { ProgressTracker } from "./progress"
 import { ContextRun } from "./context/run"
 import type { ContextManager } from "./context/manager"
 import { toolMessage } from "./context/prune"
 import { Completion, reviewDecision } from "./completion"
+import { stageSize } from "./budget/profiles"
 import { TaskMeter } from "./budget/meter"
 import { renderOutput } from "./output/render"
 import { schedule, Replan } from "./scheduler"
@@ -17,6 +20,21 @@ export interface TurnResult {
   pendingJobs: number
 }
 
+export interface TaskCheckpoint {
+  turnId: string
+  goals: Goal[]
+  steps: TurnResult["steps"]
+  acceptance: TurnResult["acceptance"]
+  review: TurnResult["review"]
+  phase: string
+  milestones: string[]
+  tokens: number
+  costUSD?: number
+  tools: number
+  replans: number
+  retries: number
+}
+
 // 任务持有总取消信号。重新规划只撤销本次推理提出的操作，不重置预算或历史。
 export class TurnRuntime {
   private controller = new AbortController()
@@ -24,6 +42,15 @@ export class TurnRuntime {
   private steering: string[] = []
   private completion = new Completion()
   private ended = false
+  private goal!: TaskGoal
+  private tracker = new ProgressTracker()
+  private tokens = 0
+  private costUSD?: number
+  private tools = 0
+  private replans = 0
+  private retries = 0
+  private milestones: string[] = []
+  private phase = "准备任务"
   private result: TurnResult
   private signal: AbortSignal
 
@@ -43,23 +70,53 @@ export class TurnRuntime {
   steer(text: string, mode: "steer" | "replan") {
     if (this.ended || this.signal.aborted) throw Error("任务已结束或正在停止")
     this.steering.push(text)
+    this.goal.add(text)
+    this.tracker.reset()
     if (mode === "replan") this.batch.abort(new Replan())
   }
 
+  private save(phase = this.phase, announce = false) {
+    this.phase = phase
+    if (announce) {
+      this.milestones.push("第 "+this.result.steps.main+" 次主请求 · "+phase)
+      if (this.milestones.length > 8) this.milestones.shift()
+    }
+    const { steps, acceptance, review } = this.result
+    this.options.emit?.({type:"task_checkpoint", checkpoint:{
+      turnId:this.id, goals:this.goal.snapshot(), steps:{...steps}, acceptance, review,
+      phase, milestones:[...this.milestones], tokens:this.tokens, costUSD:this.costUSD, tools:this.tools, replans:this.replans, retries:this.retries
+    }})
+    if (announce) this.options.emit?.({type:"commentary",text:phase})
+  }
+
   private emit = (event: Event) => {
+    if (event.type==="usage") {
+      this.tokens = event.stats.total
+      this.costUSD = event.stats.costUSD
+      this.tools = event.stats.toolCalls
+    }
     if (event.type === "step") {
       this.result.steps[event.summary ? "summary" : event.review ? "review" : "main"]++
     }
     this.options.emit?.(event)
+    if (event.type === "step") this.save(event.summary ? "压缩上下文" : event.review ? "核对目标与交付证据" : "分析下一步")
+    if (event.type === "recovering") {
+      this.retries = event.attempt
+      this.save("模型服务 HTTP "+event.status+"，"+event.delay/1000+" 秒后重试请求（"+event.attempt+"/2）",true)
+    }
+    if (event.type === "retry") this.save(event.source==="check" ? "验收未通过，继续修正" : "发现未完成事项，继续处理", true)
+    if (event.type === "verifying") this.save("等待后台验证退出")
   }
 
   async run(prompt: string) {
     try {
+      this.goal = new TaskGoal(prompt)
       this.emit({ type:"turn_started", turnId:this.id })
       const answer = await this.loop(prompt)
       this.signal.throwIfAborted()
       this.ended = true
       this.result.status = "completed"
+      this.save("已完成")
       this.emit({ type:"done", answer })
     } catch (error) {
       this.ended = true
@@ -71,6 +128,7 @@ export class TurnRuntime {
       throw error
     } finally {
       this.result.pendingJobs = this.completion.running
+      if (this.result.status!=="completed") this.save(this.result.status==="cancelled" ? "已取消" : "未完成")
       this.emit({ type:"turn_ended", result:this.result })
     }
   }
@@ -81,26 +139,42 @@ export class TurnRuntime {
     const meter = new TaskMeter(limits,price,extend,stats=>emit({type:"usage", stats}))
     const turn = this.memory.begin(prompt, id)
     const history = turn.messages
-    const run = new ContextRun(this.memory,{ ...this.options, emit },meter,signal,()=>{
+    const needsReview = () => !!review && (completion.complex || this.goal.multiple)
+    this.save()
+    const ceiling = this.options.maxSteps ?? 12
+    const invocation = { ...this.options, emit, maxSteps:this.options.continuous ? Math.min(stageSize,ceiling) : ceiling }
+    const run = new ContextRun(this.memory,invocation,meter,signal,()=>{
+      if (this.steering.length) run.reminder = undefined
       if (this.batch.signal.aborted) this.batch = new AbortController()
       // 主请求边界接收插话，禁止将用户消息插入工具调用与结果之间。
       for (const content of this.steering.splice(0)) {
         history.push({ role:"user", content })
         turn.prompts?.push(content)
       }
-    },()=>!!review && completion.complex)
+    },needsReview)
     const retry = (reason: string, source: "completion" | "check" | "review" = "completion") => {
       const message = renderOutput("acceptance", reason, 4000, tools.outputs, { owner:id })
       emit({ type: "retry", reason: message, source })
       history.push({ role: "user", content: message })
     }
 
+    // 只有跨过当前阶段的请求需要确认。最后一个名额可以直接交付，也可以用于复核。
+    const nextStage = async () => {
+      const next = Math.min(ceiling,invocation.maxSteps+stageSize)
+      this.save("等待确认下一阶段预算",true)
+      const question = "本任务累计已用 "+invocation.maxSteps+" 步，已申请 "+this.tools+" 次工具调用。继续至 "+next+" 步（总上限 "+ceiling+" 步）？"
+      if (!extend || !await extend(question,signal)) throw Error("未获下一阶段预算授权，任务已停止。")
+      signal.throwIfAborted()
+      invocation.maxSteps = next
+    }
+
     while (true) {
       if (this.result.acceptance === "passed") this.result.acceptance = "pending"
-      if (review && completion.complex) {
+      if (!run.remaining && invocation.maxSteps < ceiling) await nextStage()
+      if (needsReview()) {
         this.result.review = "pending"
-        if (run.remaining < 2) throw Error("Step budget exhausted: 额度不足，尚未执行模型复核。")
-        if (run.remaining === 2) history.push({ role:"user", content:"[Runtime] Last main request. One step reserved for review. Report unresolved work accurately." })
+        if (run.remaining < 2 && invocation.maxSteps === ceiling) throw Error("Step budget exhausted: 额度不足，尚未执行模型复核。")
+        if (run.remaining === 2 && invocation.maxSteps === ceiling) history.push({ role:"user", content:"[Runtime] Last main request. One step reserved for review. Report unresolved work accurately." })
       }
       const warning = meter.warning()
       if (warning) history.push({ role: "user", content: "[Runtime] " + warning })
@@ -114,12 +188,26 @@ export class TurnRuntime {
           catch (error) { if (!(error instanceof Replan)) throw error }
         }
         history.push(reply)
-        const results = await schedule(calls, tools, operation, emit, this.options.concurrency, id)
+        const results = await schedule(calls, tools, operation, emit, this.options.concurrency, id, this.tracker)
         for (const result of results) {
           history.push(toolMessage(result))
           completion.observe(result)
         }
         signal.throwIfAborted()
+        if (!this.steering.length) {
+          const advice = this.tracker.inspect(results)
+          if (advice) {
+            this.replans++
+            run.reminder = advice
+            this.save("重复操作没有新结果，正在调整方案",true)
+          } else {
+            const changes = results.filter(r=>r.ok && ["apply_patch","edit_file","write_file"].includes(r.name)).length
+            const failures = results.filter(r=>!r.ok && !r.skipped && !r.refused).length
+            if (changes) this.save("已执行 "+changes+" 项文件操作，继续核对结果", true)
+            else if (failures) this.save("有 "+failures+" 项工具调用失败，正在检查原因",true)
+            else this.save("本批已返回 "+results.length+" 项工具结果",this.result.steps.main % 5 === 0)
+          }
+        }
         continue
       }
 
@@ -143,6 +231,7 @@ export class TurnRuntime {
       let reason: string | undefined
       if (check && this.result.acceptance !== "none") {
         this.result.acceptance = "pending"
+        this.save("运行验收命令",true)
         try { reason = await check(answer, operation) }
         catch (error) {
           signal.throwIfAborted()
@@ -160,8 +249,12 @@ export class TurnRuntime {
       }
 
       if (this.steering.length) continue
-      if (review && completion.complex) {
-        const assessment = await run.request(turn,{ check:this.result.acceptance === "passed" })
+      if (needsReview()) {
+        if (!run.remaining && invocation.maxSteps < ceiling) await nextStage()
+        if (this.steering.length) continue
+        const indexed = this.goal.multiple
+        const assessment = await run.request(turn,{ check:this.result.acceptance === "passed",
+          goals:indexed ? this.goal.instructions() : undefined })
         if (this.steering.length) continue
         this.result.review = "failed"
         if (assessment.tool_calls?.length) throw Error("复核期间禁止调用工具。")
@@ -169,7 +262,13 @@ export class TurnRuntime {
         if (result.status === "blocked") throw Error("任务受阻：" + result.reason)
         if (result.status === "needs_user" && !tools.has("ask_user")) throw Error("需要用户确认：" + result.reason)
         if (result.status !== "completed") {
+          if (indexed && result.status==="incomplete") this.goal.inspect(assessment.content ?? "")
           retry(completion.retry((result.status === "needs_user" ? "Use ask_user: " : "") + result.reason), "review")
+          continue
+        }
+        const gap = indexed && this.goal.inspect(assessment.content ?? "")
+        if (gap) {
+          retry(completion.retry(gap), "review")
           continue
         }
         this.result.review = "passed"

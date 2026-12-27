@@ -1,3 +1,4 @@
+import type { ProgressTracker } from "./progress"
 import type { CommandState, Lane, Tool, ToolCall } from "../providers/model"
 import type { Event } from "./session"
 import { renderOutput, estimate } from "./output/render"
@@ -67,7 +68,7 @@ async function parallel(jobs: Job[], run: (job: Job) => Promise<void>, concurren
 }
 
 export async function schedule(calls: ToolCall[], tools: Registry, signal: AbortSignal,
-  emit?: (event: Event) => void, concurrency = 4, owner?: string) {
+  emit?: (event: Event) => void, concurrency = 4, owner?: string, tracker?: ProgressTracker) {
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw Error("Invalid concurrency")
   if (calls.length > 128) throw Error("Too many tool calls in a single response (max 128)")
   const allowance = Math.min(4000, Math.floor(12000 / calls.length))
@@ -80,7 +81,8 @@ export async function schedule(calls: ToolCall[], tools: Registry, signal: Abort
   const running = new Map<string, number>()
   async function execute({ call, args, tool, error, lane }: Job) {
     const { id: callId, function: { name } } = call
-    const executed = !!tool && !signal.aborted
+    const blocked = !signal.aborted && tracker?.before(name,args)
+    const executed = !!tool && !signal.aborted && !blocked
     const group = lane + ":" + name
     if (executed) {
       active++
@@ -96,20 +98,23 @@ export async function schedule(calls: ToolCall[], tools: Registry, signal: Abort
     let raw: string
     try {
       signal.throwIfAborted()
+      if (blocked) throw Error(blocked)
       if (!tool) throw error
       raw = await tool.run(args, signal, state => { command = state }, id => { readIdentity = id })
     } catch (e) {
       ok = false
       refused = e instanceof ApprovalDenied || !tools.has(name)
       interrupted = signal.reason instanceof Replan
-      skipped = interrupted && !executed
-      raw = skipped ? "Skipped before start. Reconsider the new user instruction." :
-        interrupted ? "Interrupted by new instruction. Check for partial effects before proceeding." : String(e)
+      skipped = !!blocked || (interrupted && !executed)
+      raw = blocked || (skipped ? "Skipped before start. Reconsider the new user instruction." :
+        interrupted ? "Interrupted by new instruction. Check for partial effects before proceeding." : String(e))
     }
     // 存储有上限。原始命令还在流入时，进程层就要限制累积量，避免海量日志占满内存。
     const captured = clip(raw, captureLimit)
     const output = renderOutput(name, captured, allowance, tools.outputs, { owner })
-    results.set(call, { callId, name, args, ok, output, refused, skipped, interrupted, command, readIdentity })
+    const result = { callId, name, args, ok, output, refused, skipped, interrupted, command, readIdentity }
+    results.set(call, result)
+    tracker?.record(result)
     if (executed) {
       active--
       running.set(group,running.get(group)!-1)

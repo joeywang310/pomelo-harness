@@ -14,6 +14,7 @@ export function taskReport(chat:Thread,turnId:string) {
   const plan = entries.findLast(e=>e.type==="tool" && e.name==="update_plan" && e.state==="success")
   const completed = entries.some(e=>e.type==="assistant")
   return {
+    checkpoint:first.type==="user" ? first.checkpoint : undefined,
     completed, excluded:first.type==="user" && !!first.excluded, commands,
     prompt:entries.flatMap(e=>e.type==="user" ? [e.text] : []).join("\n"),
     plan:plan?.type==="tool" ? plan.output : "",
@@ -25,8 +26,15 @@ export type Report = ReturnType<typeof taskReport> & {files:Change[]}
 
 export function resumeDraft(report:Report) {
   if (report.excluded || report.completed) throw Error("只能继续已带入的未完成任务")
+  const point = report.checkpoint
   const facts = {
-    需求:prefix(report.prompt,12000), 上次计划:report.plan,
+    需求:prefix(report.prompt,12000),
+    上次检查点:point && {
+      阶段:point.phase, 目标与上次复核:point.goals, 验收:point.acceptance, 复核:point.review,
+      请求:point.steps, 工具次数:point.tools, Token:point.tokens, 估算美元:point.costUSD,
+      重试:point.retries, 重新规划:point.replans, 近期进展:point.milestones
+    },
+    上次计划:report.plan,
     文件复查:report.files.map(f=>[f.path,f.state]),
     操作:report.commands.map(c=>[c.check?"验收":"命令",c.command,c.state]),
     写入:report.writes

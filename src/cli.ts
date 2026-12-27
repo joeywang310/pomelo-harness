@@ -35,7 +35,8 @@ async function main() {
   const checkCommand = values.check
   const session = new Session({
     pauseOnError: interactive && values.prompt === undefined,
-    context:()=>policy, tools, model, maxSteps, limits, price, concurrency, review: values.review,
+    context:()=>policy, tools, model, maxSteps, limits, price, concurrency, review: values.review || opts.profile.review,
+    continuous:opts.profile.continuous, retryTransient:values["retry-transient"],
     extend: interactive ? (target, signal) => ui.approve({ action: "budget", target }, signal) : undefined,
     emit(event) {
       if (event.type === "step" && event.number === 1) failedChecks = 0

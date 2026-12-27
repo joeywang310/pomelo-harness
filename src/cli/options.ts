@@ -1,3 +1,4 @@
+import { profiles } from "../runtime/budget/profiles"
 import { windowSize } from "../runtime/context/policy"
 import { version } from "../../package.json"
 import { parseArgs } from "node:util"
@@ -11,6 +12,9 @@ export const help = `Pomelo ${version} · npm start -- [选项]
   --allow-shell        免确认运行任意命令，无沙箱
   --full-access        完全权限，免确认联网、写入、访问外部路径和执行命令
   --read-only          仅注册只读工具和计划，禁用命令与外部路径
+  --profile <模式>     quick 12、standard 32、deep 80、continuous 128（每 32 步确认）
+                       deep 和 continuous 启用复杂任务复核
+  --retry-transient    短期限流或服务暂不可用时最多重试两次，可能额外计费
   --max-steps <次数>    每项任务的模型调用上限，默认 32
   --allow-web          免确认访问公网，TAVILY_API_KEY 启用搜索
   --concurrency <次数>  只读工具并发上限，默认 4，范围 1～16
@@ -46,6 +50,8 @@ export function options() {
     "allow-shell": { type: "boolean" },
     "full-access": { type: "boolean" },
     "allow-web": { type: "boolean" },
+    profile: { type: "string" },
+    "retry-transient": { type: "boolean" },
     review: { type: "boolean" },
     concurrency: { type: "string" },
     "context-window": { type: "string" },
@@ -65,7 +71,10 @@ export function options() {
   const readonly = values["read-only"]
   const full = values["full-access"]
   if (readonly && (full || values.write || values["allow-shell"] || values["allow-web"] || values.check)) throw Error("--read-only 不能与写入、联网或命令选项组合")
-  const maxSteps = Number(values["max-steps"] ?? 32)
+  const name = values.profile ?? "standard"
+  if (!Object.hasOwn(profiles,name)) throw Error("--profile 需要 quick、standard、deep 或 continuous")
+  const profile = profiles[name as keyof typeof profiles]
+  const maxSteps = Number(values["max-steps"] ?? profile.maxSteps)
   if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) throw Error("--max-steps 需要正整数")
   const concurrency = Number(values.concurrency ?? 4)
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw Error("--concurrency 需要 1～16 的整数")
@@ -84,5 +93,5 @@ export function options() {
   const priced = Object.values(rates).some(value => value !== undefined)
   const price = priceSchema.safeParse(rates)
   if ((priced || limits.data.maxCostUSD) && !price.success) throw Error("请同时填写非负单价 --price-input 和 --price-output")
-  return { values, readonly, full, window:window.data, maxSteps, concurrency, limits: limits.data, price: price.data }
+  return { values, profile, readonly, full, window:window.data, maxSteps, concurrency, limits: limits.data, price: price.data }
 }

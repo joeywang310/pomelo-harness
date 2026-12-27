@@ -1,3 +1,4 @@
+import { TransientResponse, retrySeconds } from "./transient"
 import { ContextOverflow, OutputLimit, rejectedContext } from "../runtime/context/overflow"
 import { readStream, StreamError, type Delta, type Protocol } from "./stream"
 import { outputCap, type Meter } from "../runtime/budget/meter"
@@ -55,9 +56,7 @@ export type Http = (url: string, init: RequestInit) => Promise<Response>
 // 只显示合法的秒数或 HTTP 日期换算后的等待时间，避免把网关返回的原文带到界面。
 function retryHint(header: string | null) {
   if (!header) return ""
-  const seconds = /^\d+$/.test(header) ? Number(header)
-    : /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d GMT$/.test(header)
-      ? Math.ceil((Date.parse(header) - Date.now()) / 1000) : NaN
+  const seconds = retrySeconds(header)
   if (!Number.isSafeInteger(seconds) || seconds <= 0 || seconds > 7 * 86400) return ""
   const minutes = Math.ceil(seconds / 60)
   const wait = seconds < 60 ? seconds + " 秒"
@@ -135,10 +134,14 @@ export async function postModel(url: string, headers: Record<string, string>, pa
           (retryHint(response.headers.get("retry-after")) || "请在额度重置后再试。"))
       }
       if (code === "key_concurrency_limit_exceeded") {
-        throw Error("模型服务 HTTP 429。当前密钥的并发请求已达上限，请等待其他请求结束后再试。")
+        throw new TransientResponse("模型服务 HTTP 429。当前密钥的并发请求已达上限，请等待其他请求结束后再试。",status,response.headers.get("retry-after"))
       }
       if (code === "insufficient_quota") throw Error("模型服务 HTTP 429。当前额度不足，请检查服务商账户的可用额度。")
-      throw Error("模型服务 HTTP 429。请检查额度或稍后重试。")
+      const hint = "模型服务 HTTP 429。请检查额度或稍后重试。"
+      if (code === "rate_limit_exceeded" || (!code && response.headers.has("retry-after"))) {
+        throw new TransientResponse(hint,status,response.headers.get("retry-after"))
+      }
+      throw Error(hint)
     }
     if (status === 403 && code === "free_token_model_not_free") {
       throw Error("模型服务 HTTP 403。当前免费密钥不支持该模型，请点击「获取可用模型」重新选择。")
@@ -154,6 +157,9 @@ export async function postModel(url: string, headers: Record<string, string>, pa
     }
   }
   const hint = status === 401 || status === 403 ? "请检查密钥和模型访问权限。" : "请检查服务地址、模型和请求配置。"
+  if ((status === 502 || status === 503) && response.headers.has("retry-after")) {
+    throw new TransientResponse("模型服务 HTTP " + status + "。服务暂时不可用。",status,response.headers.get("retry-after"))
+  }
   throw Error("模型服务 HTTP " + status + "。" + hint)
 }
 

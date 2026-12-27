@@ -4,7 +4,7 @@ import { contextSettings, windowSize, type ContextSettings } from "../src/runtim
 import type { ContextSnapshot } from "../src/runtime/context"
 import type { Lane } from "../src/providers/model"
 import type { RequestUsage, Stats } from "../src/runtime/budget/meter"
-import type { Request } from "../src"
+import type { Request, TaskCheckpoint } from "../src"
 import { permission, settingsCommand, type ProviderCard, type Preset, type Config } from "./settings/providers"
 
 // 跨进程只传普通数据。UI 能引用会话 ID，工作目录由主进程的原生选择框决定。
@@ -64,7 +64,7 @@ export type Input = Command | { type: "folder"; root: string } | { type: "shutdo
   | { type: "tryManual"; command: Extract<Command, { type: "save" | "terminal" }> }
   | { type: "checkSettings" } | { type: "configure"; config: Config; activate?: string; initial?: boolean; invalid?: boolean }
 export type Entry =
-  | { type: "user" | "assistant" | "note" | "error" | "warning"; text: string; turnId?: string; excluded?: boolean; decision?: string }
+  | { type: "user" | "assistant" | "note" | "error" | "warning"; text: string; turnId?: string; excluded?: boolean; decision?: string; checkpoint?: TaskCheckpoint }
   | { type: "tool"; name: string; label: string; output: string; state: "active" | "success" | "error"; diff?: string; skipped?:boolean; uncertain?:boolean }
 export type Pending = { token: string; request: Request | { action: "ask"; question: string } }
 
@@ -75,6 +75,7 @@ export interface Thread {
   queuePaused?: boolean
   isolation?: import("./agent/isolation").Isolation
   archived?: boolean
+  progress?: string
   streaming?: string
   compressing?: "manual" | "auto"
   contextNotice?: { text:string; error?:boolean }

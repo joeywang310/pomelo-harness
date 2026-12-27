@@ -52,7 +52,10 @@ export class Library {
       if (chat.status !== "idle") {
         chat.status = "idle"
         const last = chat.entries.findLast(item=>item.type==="assistant" || item.type==="user" && item.turnId)
-        if (last?.type === "user" && last.turnId) this.contexts.abandon(chat.id,last.turnId)
+        if (last?.type === "user" && last.turnId) {
+          this.contexts.abandon(chat.id,last.turnId)
+          if (last.checkpoint) last.checkpoint.phase = "运行中断，需核对结果"
+        }
         for (const item of chat.entries) {
           if (item.type === "tool" && item.state === "active") {
             item.state = "error"
@@ -171,7 +174,7 @@ export class Library {
 
   persist(chat: Thread) {
     // pending 包含待确认的命令或问题，只在内存中有效。不要把授权 token 写进数据库。
-    const { activeTurn, verifying, pending, running, context, streaming, compressing, contextNotice, ...visible } = chat
+    const { activeTurn, verifying, pending, running, context, progress, streaming, compressing, contextNotice, ...visible } = chat
     this.db.prepare("INSERT OR REPLACE INTO threads VALUES (?, ?)").run(chat.id, JSON.stringify(visible))
     this.chats.set(chat.id, chat)
   }

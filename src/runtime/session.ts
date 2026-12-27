@@ -4,7 +4,7 @@ import { ContextRun, type Invocation } from "./context/run"
 import { messageSize, type Checkpoint, type Seed } from "./context/summary"
 import type { Pruned } from "./context/prune"
 import type { Registry } from "./scheduler"
-import { TurnRuntime, type TurnResult } from "./turn"
+import { TurnRuntime, type TurnResult, type TaskCheckpoint } from "./turn"
 import { TaskMeter, type Stats, type Limits, type Extend } from "./budget/meter"
 import type { Lane } from "../providers/model"
 
@@ -17,6 +17,9 @@ import type { Lane } from "../providers/model"
  * 例如 call 表示准备调用工具，只有随后的 tool 事件才知道执行是否成功。
  */
 export type Event =
+  | { type: "task_checkpoint"; checkpoint: TaskCheckpoint }
+  | { type: "recovering"; status:number; attempt:number; delay:number }
+  | { type: "commentary"; text: string }
   | { type: "turn_started"; turnId: string }
   | { type: "turn_ended"; result: TurnResult }
   | { type: "verifying"; count: number }
@@ -39,6 +42,7 @@ export interface Options extends Invocation {
   concurrency?: number
   limits?: Limits
   extend?: Extend
+  continuous?: boolean
   review?: boolean
   // 重启后只恢复已完成的对话，工具的中间状态和授权请求不能重放。
   previous?: PreviousTurn[]
