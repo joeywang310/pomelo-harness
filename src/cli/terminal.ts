@@ -33,8 +33,12 @@ export function terminal() {
   }
 
   async function approve(request: Request, signal: AbortSignal) {
-    const action = { web: "联网请求", budget: "追加本次预算", stdin: "写入进程输入", read: "读取外部文件", list: "列出外部目录", search: "递归搜索外部目录", write: "创建或修改文件", shell: "执行 Shell 命令" }
+    const action = { mcp_connect:"连接 MCP 服务", mcp_call:"执行 MCP 工具", web: "联网请求", budget: "追加本次预算", stdin: "写入进程输入", read: "读取外部文件", list: "列出外部目录", search: "递归搜索外部目录", write: "创建或修改文件", shell: "执行 Shell 命令" }
     console.log("\n" + action[request.action], display(JSON.stringify(request.target)))
+    if (request.action === "mcp_connect") {
+      console.log(display(request.endpoint), request.transport === "stdio" ? "启动本地进程，无沙箱 · " + display(request.cwd ?? "") : "连接远程服务")
+    }
+    if (request.action === "mcp_call") console.log(display(request.arguments), "操作可能影响外部系统")
     if (request.action === "write") {
       // 长差异先显示首尾。查看完整差异和批准写入是两次独立的输入。
       const diff = display(request.diff)
@@ -68,7 +72,7 @@ export function terminal() {
       case "call": {
         // 这里只展示用于定位调用的参数，避免把整份待写文件重复打印到进度区。
         const args = event.args as Record<string, unknown> | null
-        const details = [args?.pattern, args?.path, args?.command, args?.url, args?.query, args?.process_id].filter(s => typeof s === "string")
+        const details = [args?.server, args?.tool, args?.skill, args?.pattern, args?.path, args?.command, args?.url, args?.query, args?.process_id].filter(s => typeof s === "string")
         const lastCall = event.name + (details.length ? " " + clip(details.join(" · "), 180) : "")
         console.error("  →", display(lastCall))
         break

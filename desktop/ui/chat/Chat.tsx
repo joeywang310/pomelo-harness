@@ -16,6 +16,7 @@ function Tool({ item }: { item: Extract<Entry, { type: "tool" }> }) {
     web_fetch:"读取网页", web_search:"搜索网页", apply_patch:"应用补丁", read_tool_output:"读取工具结果",
     process_list:"列出后台进程", process_stop:"停止进程", process_output:"读取进程输出", write_stdin:"发送进程输入",
     edit_file:"编辑文件", shell:"执行命令", git_diff:"查看差异", git_status:"检查工作区",
+    mcp_connect:"连接 MCP", mcp_list_tools:"发现 MCP 工具", mcp_call:"调用 MCP", load_skill:"加载技能",
     update_plan:"更新计划", ask_user:"询问", acceptance:"任务验收" }
   return <details className={"tool " + item.state}>
     <summary>{item.state === "active" ? <LoaderCircle className="spin"/> : item.state === "success" ? <Check/> : <X/>}
@@ -51,7 +52,7 @@ function RequestForm({ id, root, pending, turnId, change }: { id:string; root:st
     lock(true)
     if (await send({type:"reply",id,token,answer:value}) === undefined) lock(false)
   }
-  const actions = { stdin:"向进程发送输入", web:"联网请求", budget:"增加本次预算", write:"写入文件", shell:"执行命令", list:"浏览外部目录", search:"搜索外部目录", read:"读取外部文件" }
+  const actions = { mcp_connect:"连接 MCP 服务", mcp_call:"调用 MCP 工具", stdin:"向进程发送输入", web:"联网请求", budget:"增加本次预算", write:"写入文件", shell:"执行命令", list:"浏览外部目录", search:"搜索外部目录", read:"读取外部文件" }
   if (request.action === "ask") return <form className="approval" onSubmit={e => {e.preventDefault(); reply(answer)}}>
     <h3><CircleHelp/>需要你的答复</h3><p>{request.question}</p>
     <input className="field" autoFocus placeholder="输入答复…" value={answer} onChange={e => edit(e.target.value)}/>
@@ -68,6 +69,12 @@ function RequestForm({ id, root, pending, turnId, change }: { id:string; root:st
     {request.action === "write" && <Patch value={request.diff} batch={request.batch}/>}
     {request.action === "web" && <small>{request.provider ? "将查询发送给 " + request.provider : "读取此公开网页"}，结果会发给当前模型。</small>}
     {request.action === "stdin" && <><pre>{JSON.stringify(request.input)}</pre><small>进程 {request.processId}{request.eof && " · 结束输入"}</small></>}
+    {request.action === "mcp_connect" && <>
+      <pre>{request.source==="cc" ? "CC Switch" : "Pomelo"} · {request.endpoint}{request.cwd && "\n"+request.cwd}</pre>
+      <small>{request.transport==="stdio" ? "将启动未隔离的本机进程，参数部分隐藏，请先核对来源配置。" : "将向此服务发起网络连接。"}
+      仅授权本次连接。完全权限下后续调用自动允许。</small>
+    </>}
+    {request.action === "mcp_call" && <><pre>{request.arguments}</pre><small>参数将发送到此服务，结果会发给模型。外部修改可能无法撤销。</small></>}
     {request.action === "budget" && <small>仅修改本次任务的额度，拒绝后结束任务。</small>}
     {request.action === "shell" && <><pre>{request.command}</pre><small>{request.background && (request.tty ? "后台伪终端 · " : "后台管道 · ")}命令未隔离，可访问工作区外的文件。超时 {request.timeout/1000} 秒。</small></>}
     {["read","list","search"].includes(request.action) && <p>结果将发送给当前模型。</p>}

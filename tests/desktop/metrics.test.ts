@@ -236,3 +236,41 @@ test("观测中心分辨零、缺失、极小费用、耗时和被裁剪的并�
   expect(eventInfo(write("a","r","http",{tokens:0}))).toBe("0 Token")
   expect(eventInfo(write("a","r","task"))).toBe("")
 })
+
+test("实战评价仅绑定已结束的指定任务，诊断按任务重置，导出不含日志正文",()=>{
+  const {db,store,read} = fixture()
+  const log = new RunLog(store,"a")
+  const run = log.start("private prompt","private provider","private model","read",32)
+  const rating = {type:"rateRun",id:"a",run,verdict:"需要返工"} as const
+  expect(()=>store.rate(rating)).toThrow()
+  log.record({type:"recovering",attempt:1,status:429,delay:500})
+  log.record({type:"prune",result:{count:2,saved:800}})
+  log.record({type:"call",callId:"t",name:"private tool",args:{command:"private command"}})
+  log.record({type:"tool",callId:"t",name:"private tool",ok:false,output:"private data",truncated:true})
+  log.finish("error","private error")
+  expect(()=>store.rate({...rating,id:"b"})).toThrow()
+  store.rate(rating)
+  log.start("private next","private provider","private model","read",32)
+  log.finish("success","private response")
+  const next = new LogStore(db,()=>{})
+  const list = next.read({type:"logs",id:"a",run})
+  expect(list).toMatchObject({tasks:[{diagnostics:{recoveries:0}},{verdict:"需要返工"}]})
+  const {report} = read({exportReport:true})
+  expect(report?.find(v=>Object.hasOwn(v,"trace") && "trace" in v && v.trace===run)).toMatchObject({
+    verdict:"需要返工", diagnostics:{recoveries:1,backoffMs:500,folded:2,savedTokens:800},
+    tools:{calls:1,failures:1,clipped:1}
+  })
+  expect(JSON.stringify(report)).not.toContain("private")
+  expect(read().report).toBeUndefined()
+})
+
+test("实战导出遵循项目筛选，包含分页外的任务，旧版诊断缺失保留未知",()=>{
+  const {write,read} = fixture()
+  for(let i=0;i<31;i++) write("a","task"+i,"task")
+  write("b","other","task")
+  const result = read({page:1,root:"/a/src",exportReport:true})
+  expect(result.runs).toHaveLength(6)
+  expect(result.report).toHaveLength(31)
+  expect(JSON.stringify(result.report)).not.toContain("/a/src")
+  expect(JSON.stringify(result.report)).not.toContain("diagnostics")
+})

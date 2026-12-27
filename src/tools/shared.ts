@@ -33,6 +33,8 @@ export type Request =
   | { action: "web"; target: string; provider?: string }
   | { action: "stdin"; target: string; input: string; eof: boolean; processId: string }
   | { action: "budget"; target: string }
+  | { action: "mcp_connect"; target:string; transport:"stdio" | "http"; endpoint:string; source:"cc" | "local"; cwd?:string }
+  | { action: "mcp_call"; target:string; arguments:string }
   | { action: "shell"; background?: boolean; tty?: boolean; target: string; command: string; timeout: number; check?: boolean }
 
 /**

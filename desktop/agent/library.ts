@@ -30,6 +30,7 @@ export class Library {
   search?: SearchProvider
   private searchAuth?: View["search"]["auth"]
   defaultId = "@local"
+  extensions?:Config["extensions"]
   agent: Preset = defaultAgent
   selected = ""
 
@@ -75,6 +76,7 @@ export class Library {
     const local = await provider(undefined, net.fetch.bind(net)).catch(() => undefined)
     this.defaultId = config.defaultId
     this.warning = invalid ? "providers.json 格式有误，修正后请在通用设置中重新读取。" : undefined
+    this.extensions = config.extensions
     this.agent = config.agent
     this.searchAuth = config.search?.auth
     const searchKey = config.search ? config.search.key : process.env.TAVILY_API_KEY

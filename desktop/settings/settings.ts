@@ -1,6 +1,10 @@
+import { catalog } from "../../src/extensions/catalog"
+import { parseServer } from "../../src/extensions/config"
+import { inspectSkill } from "../../src/extensions/skills"
+import { defaults, storedExtensions } from "../../src/extensions/settings"
 import { probeTools } from "./probe"
 import { ccProfiles, ccSource } from "./cc"
-import { net, shell } from "electron"
+import { dialog, net, shell } from "electron"
 import { existsSync } from "node:fs"
 import { readFile, writeFile, rename, unlink } from "node:fs/promises"
 import { randomBytes, randomUUID, subtle } from "node:crypto"
@@ -11,6 +15,7 @@ import { defaultAgent, agentPreset, endpoint, profile, searchProfile, type Confi
 import type { Input } from "../protocol"
 
 const schema = z.strictObject({
+  extensions: storedExtensions.optional(),
   search: searchProfile.optional(),
   profiles: z.array(profile.extend({ linked: z.boolean().optional(), keyRef: z.string().uuid().optional() })),
   defaultId: z.string(), agent: agentPreset
@@ -24,6 +29,7 @@ function binding(p: Pick<PrivateProfile, "id" | "protocol" | "base">) {
 }
 
 const searchBinding = "Tavily · https://api.tavily.com/search"
+const mcpBinding = (id:string,name:string) => JSON.stringify(["mcp",id,name])
 const keyHeader = Buffer.from("pomelo-v1:")
 const ivLength = 12
 
@@ -72,6 +78,9 @@ export class Settings {
     if (!existsSync(this.file)) return this.config
     const raw = await readFile(this.file, "utf8")
     const config: Config = schema.parse(JSON.parse(raw))
+    for (const item of config.extensions?.local ?? []) {
+      if (item.kind==="mcp" && item.keyRef) item.json = await this.decrypt(item.keyRef,mcpBinding(item.id,item.name))
+    }
     const search = config.search
     if (search?.auth === "saved" && search.keyRef) search.key = await this.decrypt(search.keyRef, searchBinding)
     if (search?.auth === "session" && this.config.search?.auth === "session") search.key = this.config.search.key
@@ -95,9 +104,11 @@ export class Settings {
   private async write(config: Config) {
     const profiles = config.profiles.map(({ key, ...publicFields }) => publicFields)
     const search = config.search && { auth: config.search.auth, keyRef: config.search.keyRef }
+    const extensions = config.extensions && storedExtensions.parse({ ...config.extensions,
+      local:config.extensions.local.map(item=>item.kind==="mcp" ? { id:item.id, name:item.name, kind:item.kind, keyRef:item.keyRef } : item) })
     const temp = this.file + "." + randomUUID()
     try {
-      await writeFile(temp, JSON.stringify({ ...config, profiles, search }, null, 2) + "\n", { flag: "wx", mode: 0o600 })
+      await writeFile(temp, JSON.stringify({ ...config, profiles, search, extensions }, null, 2) + "\n", { flag: "wx", mode: 0o600 })
       await rename(temp, this.file)
     } finally { await unlink(temp).catch(() => {}) }
   }
@@ -120,6 +131,26 @@ export class Settings {
       if (!existsSync(this.file)) await this.write(this.config)
       if (await shell.openPath(this.file)) throw Error("无法打开 " + this.file)
       return ""
+    }
+    if (input?.action === "extensionList") return JSON.stringify((await catalog(this.config.extensions)).view)
+    if (input?.action === "extensionFolder") {
+      const result = await dialog.showOpenDialog({ title:"选择包含 SKILL.md 的目录", properties:["openDirectory"] })
+      return result.canceled ? "" : result.filePaths[0]
+    }
+    if (input?.action === "extensionTest") {
+      const snapshot = await catalog(this.config.extensions)
+      const server = [...snapshot.servers.values()].find(s=>s.card.id===input.id && s.card.revision===input.revision)
+      if (!server) throw Error("服务已变化或停用，请刷新后再试")
+      const { card,config } = server
+      const result = await dialog.showMessageBox({
+        message:"测试 MCP 服务「" + card.name + "」？",
+        detail:(card.source==="cc" ? "CC Switch" : "Pomelo") + " · " + card.target + "\n" +
+          (config.type==="stdio" ? "按配置启动本机进程（无沙箱，部分参数隐藏），请确认来源可信。" : "将向此服务发起网络请求。") +
+          "仅查询工具清单，测试结束后断开。",
+        buttons:["测试连接","取消"], defaultId:1, cancelId:1
+      })
+      if (result.response!==0) return ""
+      return request({ type:"probeMcp", id:input.id, revision:input.revision })
     }
     if (input?.action === "ccList") return JSON.stringify(ccProfiles().map(item => item.card))
     if (input?.action === "ccTest") {
@@ -159,6 +190,38 @@ export class Settings {
       await request({ type: "checkSettings" })
       const next = structuredClone(this.config)
       let activate: string | undefined
+      if (input.action.startsWith("extension")) {
+        const ext = next.extensions ??= { ...defaults, disabled:[], local:[] }
+        if (input.action==="extensionFollow") Object.assign(ext,input.options)
+        if (input.action==="extensionEnable") {
+          const snapshot = await catalog(ext)
+          if (!snapshot.view.cards.some(c=>c.id===input.id)) throw Error("扩展已变化，请刷新")
+          ext.disabled = ext.disabled.filter(id=>id!==input.id)
+          if (!input.enabled) ext.disabled.push(input.id)
+        }
+        if (input.action==="extensionRemove") {
+          ext.local = ext.local.filter(item=>item.id!==input.id)
+          ext.disabled = ext.disabled.filter(id=>id!==input.id)
+        }
+        if (input.action==="extensionMcp" || input.action==="extensionSkill") {
+          const id = input.id ?? randomUUID()
+          const index = ext.local.findIndex(item=>item.id===id)
+          const kind = input.action==="extensionMcp" ? "mcp" : "skill"
+          if (input.id && ext.local[index]?.kind!==kind) throw Error("扩展已变化，请刷新")
+          if (index<0 && ext.local.length>=500) throw Error("最多添加 500 个本地扩展")
+          const position = index<0 ? ext.local.length : index
+          if (input.action==="extensionMcp") {
+            parseServer(input.json)
+            if (ext.local.some(e=>e.kind==="mcp" && e.id!==id && e.name===input.name)) throw Error("此本地服务名称已存在")
+            created = await this.encrypt(mcpBinding(id,input.name),input.json)
+            ext.local[position] = { id, kind:"mcp", name:input.name, json:input.json, keyRef:created }
+          } else {
+            const skill = await inspectSkill(input.directory).catch(()=>{ throw Error("请检查目录、SKILL.md 及元数据格式，不能使用文件链接") })
+            if (ext.local.some(e=>e.kind==="skill" && e.id!==id && e.directory===skill.root)) throw Error("此目录已添加")
+            ext.local[position] = { id, kind:"skill", directory:skill.root }
+          }
+        }
+      }
       if (input.action === "ccLink") {
         for (const id of new Set(input.ids)) {
           const { card } = ccSource(id)
@@ -215,6 +278,11 @@ export class Settings {
       const previous = this.config
       this.config = next
       // 先替换配置文件，确认新版本落盘后再回收不再引用的旧凭据。
+      for (const item of previous.extensions?.local ?? []) {
+        if (item.kind==="mcp" && item.keyRef && !next.extensions?.local.some(e=>e.kind==="mcp" && e.keyRef===item.keyRef)) {
+          await unlink(join(this.home,item.keyRef+".key")).catch(()=>{})
+        }
+      }
       const oldSearch = previous.search?.keyRef
       if (oldSearch && oldSearch !== next.search?.keyRef) await unlink(join(this.home, oldSearch + ".key")).catch(() => {})
       for (const old of previous.profiles) {
@@ -222,6 +290,7 @@ export class Settings {
           await unlink(join(this.home, old.keyRef + ".key")).catch(() => {})
         }
       }
+      if (input.action.startsWith("extension")) return await request({ type:"configureExtensions", extensions:next.extensions })
       return await request({ type: "configure", config: next, activate })
     } finally {
       if (created) await unlink(join(this.home, created + ".key")).catch(() => {})

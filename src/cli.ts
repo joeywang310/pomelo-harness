@@ -1,3 +1,5 @@
+import { cliExtensions } from "./cli/extensions"
+import { extensionPrompt } from "./extensions/catalog"
 import { contextBudget, defaults } from "./runtime/context/policy"
 import { version } from "../package.json"
 import { createInterface } from "node:readline"
@@ -19,13 +21,18 @@ async function main() {
   const interactive = !!(process.stdin.isTTY && process.stdout.isTTY)
   const ui = terminal()
   // 管道没有人回答问题，只有显式授权的能力可用。完全权限仍走工具本身的路径和冲突校验。
+  const extensions = await cliExtensions(values.extensions,values["cc-switch"])
+  const allowMcp = !!full || interactive && !readonly
+  for (const warning of extensions.view.warnings) console.error(display(warning))
+  for (const item of extensions.view.cards) if (item.error) console.error(display(item.name + " · " + item.error))
+  if (extensions.servers.size && !allowMcp) console.error("当前权限未启用 MCP 服务")
   const tools = await workspace(root, {
     web: full || values["allow-web"],
     search: process.env.TAVILY_API_KEY?.trim() ? tavily(process.env.TAVILY_API_KEY.trim()) : undefined,
     write: values.write, shell: values["allow-shell"],
-    approve: full ? async () => true : interactive && !readonly ? ui.approve : undefined,
+    approve: full ? async (request,signal) => interactive && request.action==="mcp_connect" ? ui.approve(request,signal) : true : interactive && !readonly ? ui.approve : undefined,
     ask: interactive && !readonly ? ui.ask : undefined
-  })
+  },extensions)
   const source = await provider()
   const { label, model } = await connect(tools,undefined,source)
   const policy = contextBudget(source.choices[0],opts.window,{
@@ -55,7 +62,7 @@ async function main() {
         return checkCommand + "\n" + String(error)
       }
     } : undefined
-  }, codingPrompt(cwd, interactive && !readonly))
+  }, codingPrompt(cwd, interactive && !readonly,extensionPrompt(extensions,allowMcp)))
 
   console.error("Pomelo " + version + " ·", label, "·", display(cwd))
   console.error([...tools.keys()].join(", "))

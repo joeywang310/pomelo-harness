@@ -6,11 +6,26 @@ import { OutputStore } from "../runtime/output/store"
  * clear 后同一份注册表仍可复用，因此清理回调必须可重复执行。
  */
 export class ToolSet extends Map<string, Tool> {
+  skillMentions?: (prompt:string) => string[]
   readonly outputs = new OutputStore()
   private cleanup: (() => void)[] = []
 
+  private extensions?:ToolSet
+
+  // 扩展有独立的清理范围。CC Switch 改变配置时，保留文件版本和仍在运行的项目进程。
+  replaceExtensions(next?:ToolSet) {
+    if (this.extensions) {
+      this.extensions.dispose()
+      for (const name of this.extensions.keys()) this.delete(name)
+    }
+    this.extensions = next
+    this.skillMentions = next?.skillMentions
+    if (next) for (const [name,tool] of next) this.set(name,tool)
+  }
+
   onDispose(close: () => void) { this.cleanup.push(close) }
   dispose() {
+    this.extensions?.dispose()
     for (const close of this.cleanup) close()
     this.outputs.clear()
   }

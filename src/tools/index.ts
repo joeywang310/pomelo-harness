@@ -1,3 +1,4 @@
+import type { Catalog } from "../extensions/catalog"
 import { webTools } from "./web"
 import { ToolSet } from "./registry"
 import { z } from "zod"
@@ -15,7 +16,7 @@ export type { Policy, Request } from "./shared"
  * connect 读取这张表生成模型可见的工具清单，调度器再按名字查表执行。
  * 新增工具时先用 tools/shared.ts 的 tool 定义输入和实现，再在这里注册。
  */
-export async function workspace(root: string, policy: Policy = {}) {
+export async function workspace(root: string, policy: Policy = {}, extensions?:Catalog) {
   const fs = await paths(root, policy)
   const tools = new ToolSet()
   searchTools(tools, fs)
@@ -57,5 +58,19 @@ export async function workspace(root: string, policy: Policy = {}) {
   if (ask) tools.set("ask_user", tool("Ask the user one blocking clarification and wait for the answer. Never use for tool permissions.",
     z.strictObject({ question: z.string().min(1).max(1500) }),
     ({ question }, signal) => ask(question, signal)))
+  if (extensions) await attachExtensions(tools,fs.cwd,policy,extensions)
   return tools
+}
+
+export async function attachExtensions(workspace:ToolSet,root:string,policy:Policy,extensions:Catalog) {
+  const tools = new ToolSet()
+  if (extensions.skills.size) {
+    const { skillTools } = await import("../extensions/skills")
+    skillTools(tools, extensions.skills)
+  }
+  if (extensions.servers.size && policy.approve) {
+    const { mcpTools } = await import("../extensions/mcp")
+    mcpTools(tools, extensions.servers, root, policy)
+  }
+  workspace.replaceExtensions(tools)
 }

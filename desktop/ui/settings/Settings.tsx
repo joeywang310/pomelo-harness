@@ -1,10 +1,11 @@
 import { useState } from "react"
 import * as Dialog from "@radix-ui/react-dialog"
-import { Settings2, DatabaseZap, Workflow, Globe, X, Sun, Moon, Monitor, Plus, RefreshCw, ArrowLeft } from "lucide-react"
+import { Puzzle, Settings2, DatabaseZap, Workflow, Globe, X, Sun, Moon, Monitor, Plus, RefreshCw, ArrowLeft } from "lucide-react"
 import { send, set, toast, useUI } from "../store"
 import { ContextSettings } from "./ContextSettings"
 import { Layers } from "lucide-react"
 import { AgentPreset } from "./AgentPreset"
+import { Extensions } from "./Extensions"
 import { SearchSettings } from "./SearchSettings"
 import type { ProviderCard } from "../../settings/providers"
 import { CCSwitch } from "./CCSwitch"
@@ -12,7 +13,7 @@ import { ProviderEditor } from "./ProviderEditor"
 import "./settings.css"
 
 const sections = [
-  ["通用设置", Settings2], ["模型", DatabaseZap], ["Agent 预设", Workflow], ["上下文管理", Layers], ["联网工具", Globe]
+  ["通用设置", Settings2], ["模型", DatabaseZap], ["Agent 预设", Workflow], ["上下文管理", Layers], ["联网工具", Globe], ["扩展", Puzzle]
 ] as const
 
 function General() {
@@ -60,7 +61,7 @@ export function Settings() {
             onClick={() => { back(); select(name) }}><Icon/>{name}</button>)}
         </div>
         <section key={page + (editing === undefined ? "list" : "editor")} className="settings-page">
-          {page === "上下文管理" ? <ContextSettings view={view}/> : page === "联网工具" ? <SearchSettings search={view.search}/> : page === "通用设置" ? <General/> : page === "Agent 预设" ? <AgentPreset view={view}/> : editing !== undefined ? <>
+          {page === "扩展" ? <Extensions/> : page === "上下文管理" ? <ContextSettings view={view}/> : page === "联网工具" ? <SearchSettings search={view.search}/> : page === "通用设置" ? <General/> : page === "Agent 预设" ? <AgentPreset view={view}/> : editing !== undefined ? <>
             <button className="back" onClick={back}><ArrowLeft/>模型</button>
             <h2>{editing ? "编辑模型提供商" : "添加模型提供商"}</h2>
             <ProviderEditor initial={editing} back={back}/>

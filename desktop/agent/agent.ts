@@ -1,3 +1,5 @@
+import { catalog, extensionPrompt } from "../../src/extensions/catalog"
+import { attachExtensions, type Policy } from "../../src/tools"
 import type { Library } from "./library"
 import { reasons } from "../../src/runtime/context/summary"
 import { previousTurns, titleOf } from "./history"
@@ -17,6 +19,7 @@ type Waiting = Request | { action: "ask"; question: string }
  */
 export class Agent {
   private flush?: ReturnType<typeof setTimeout>
+  private extensionVersion?:string
   private session?: Session
   private answer?: (value: Response) => void
   private stopped = false
@@ -75,7 +78,7 @@ export class Agent {
     this.stopped = false
     const selected = this.source.choices.includes(c.model) ? c.model : undefined
     const chosen = selected || this.source.choices[0]
-    const turnId = this.log.start(manual ? "手动压缩上下文" : text, this.source.name, chosen, c.mode, this.preset.maxSteps, check)
+    const turnId = this.log.start(manual ? "手动压缩上下文" : text, this.source.name, chosen, c.mode, this.preset.maxSteps, check, !!manual)
     this.turn = c.activeTurn = turnId
     this.checkCommand = check
     this.failedChecks = 0
@@ -95,16 +98,22 @@ export class Agent {
     this.notify(c)
 
     try {
+      // 任务边界重新采样。CC Switch 在应用外修改也能生效，运行中不替换已授权的连接。
+      const extensions = await catalog(this.library.extensions)
+      if (this.session && this.extensionVersion!==extensions.fingerprint) this.resetExtensions()
       if (!this.session) {
+        this.extensionVersion = extensions.fingerprint
         // 重启或切换模型后，用历史中已完成的问答恢复上下文。失败的请求和审批不能重放。
         const previous = previousTurns(manual ? c.entries : c.entries.slice(0,-1))
-        const tools = this.tools = await workspace(c.root, c.mode === "read" ? {} : {
+        const policy:Policy = c.mode === "read" ? {} : {
           journal: changes => this.library.changes.begin(c, this.turn, changes),
           search: this.search, web: c.mode === "full",
           onProcesses: running => { c.running = running; this.notify(c) },
           approve: async (request, signal) => await this.wait(request, signal) === true,
           ask: async (question, signal) => String(await this.wait({ action: "ask", question }, signal))
-        })
+        }
+        if (this.tools) await attachExtensions(this.tools,c.root,policy,extensions)
+        const tools = this.tools ??= await workspace(c.root,policy,extensions)
         const { model } = await connect(tools, selected, this.source)
         this.session = new Session({
           decisions: () => c.entries.flatMap(e=>e.type==="user" && e.turnId && e.decision && !e.excluded ? [e.decision] : []),
@@ -128,7 +137,7 @@ export class Agent {
           observe: this.log.http, emit: event => this.record(event),
           hasCheck: () => !!this.checkCommand,
           check: (_, signal) => this.verify(signal)
-        }, codingPrompt(c.root, c.mode !== "read"))
+        }, codingPrompt(c.root, c.mode !== "read",extensionPrompt(extensions,c.mode !== "read")))
       }
       if (this.stopped) throw Error("已停止")
       if (manual) {
@@ -188,7 +197,7 @@ export class Agent {
   private wait(request: Waiting, signal: AbortSignal) {
     signal.throwIfAborted()
     // 完全权限只代答操作审批。业务提问仍交给人，文件差异与版本检查仍然保留。
-    const auto = this.chat.mode === "full" && request.action !== "ask" && request.action !== "budget"
+    const auto = this.chat.mode === "full" && request.action !== "ask" && request.action !== "budget" && request.action !== "mcp_connect"
     // 所有写入都是独占操作，审批时只有一个活跃条目。读操作可以并行，不能复用同一结果槽。
     const writing = request.action === "write" ? this.active.values().next().value : undefined
     const complete = this.log.approval(request, auto)
@@ -254,8 +263,17 @@ export class Agent {
     this.session?.cancel()
   }
 
+  // 只在没有任务运行时调用。新会话从已完成的问答恢复，不能重放过期工具或沿用授权。
+  resetExtensions() {
+    this.tools?.replaceExtensions()
+    this.tools?.outputs.clear()
+    this.session = undefined
+    this.chat.context = undefined
+  }
+
   dispose() {
-    this.session?.dispose()
+    if (this.session) this.session.dispose()
+    else this.tools?.dispose()
     this.tools = undefined
     this.session = undefined
     this.chat.context = undefined
@@ -299,7 +317,7 @@ export class Agent {
       // 项目内只显示相对路径，让人一眼看到文件名。外部绝对路径保留完整上下文。
       const raw = typeof args?.path === "string" ? args.path : ""
       const path = raw === c.root ? "." : raw.startsWith(c.root + "/") ? raw.slice(c.root.length + 1) : raw
-      const label = [args?.pattern, path, args?.command, args?.question, args?.url, args?.query, args?.process_id]
+      const label = [args?.server, args?.tool, args?.skill, args?.pattern, path, args?.command, args?.question, args?.url, args?.query, args?.process_id]
         .filter(v => typeof v === "string" && v.length).join(" · ")
       const item = { type: "tool", name: event.name, state: "active", uncertain: args?.background===true || undefined,
         label: clip(label, event.name==="acceptance" ? 4096 : 500), output: "" } as const

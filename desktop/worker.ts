@@ -1,3 +1,4 @@
+import { catalog } from "../src/extensions/catalog"
 import { origin, isolate, preview, integrate } from "./agent/isolation"
 import { taskReport, resumeDraft } from "./agent/recovery"
 import { join } from "node:path"
@@ -25,6 +26,8 @@ async function exclusive<T>(roots:string[], action:()=>Promise<T>) {
   try { return await action() } finally { roots.forEach(r=>locked.delete(r)) }
 }
 const tasks = new Set<Promise<void>>()
+const probes = new Set<Promise<string>>()
+const shutdown = new AbortController()
 let configured = false
 const post = (msg: Result) => port.postMessage(msg)
 
@@ -36,7 +39,7 @@ if (process.platform === "darwin") {
     const version = readFileSync(join(nvm, "alias/default"), "utf8").trim()
     if (/^v?\d+\.\d+\.\d+$/.test(version)) dirs.push(join(nvm, "versions/node", version.replace(/^v?/, "v"), "bin"))
   } catch { /* 未安装 nvm 时使用系统路径。 */ }
-  dirs.push("/opt/homebrew/bin", "/usr/local/bin", join(homedir(), ".bun/bin"))
+  dirs.push("/opt/homebrew/bin", "/usr/local/bin", join(homedir(), ".local/bin"), join(homedir(), ".bun/bin"))
   process.env.PATH = [...new Set(dirs.filter(existsSync))].join(":")
 }
 
@@ -79,10 +82,12 @@ async function handle(input: Input) {
     for (const pty of terminals.values()) pty.kill()
     terminals.clear()
     if (input.type === "detach") return
+    shutdown.abort()
     for (const agent of agents.values()) agent.stop()
-    await Promise.allSettled(tasks)
+    await Promise.allSettled([...tasks,...probes])
     for (const agent of agents.values()) agent.dispose()
-    await waitForStops()
+    const { waitForMcp } = await import("../src/extensions/mcp")
+    await Promise.all([waitForStops(),waitForMcp()])
     library.close()
     process.exit(0)
   }
@@ -93,11 +98,25 @@ async function handle(input: Input) {
     if (mode !== "full") return "needsApproval"
     input = input.command
   }
+  if (input.type==="probeMcp") {
+    const { id,revision } = input
+    const snapshot = await catalog(library.extensions)
+    const server = [...snapshot.servers.values()].find(s=>s.card.id===id && s.card.revision===revision)
+    if (!server) throw Error("MCP 配置已变更，请刷新并重新确认")
+    const { probeServer } = await import("../src/extensions/mcp")
+    shutdown.signal.throwIfAborted()
+    const probe = probeServer(server,library.selected ? library.get(library.selected).root : homedir(),shutdown.signal)
+    probes.add(probe)
+    try { return await probe } finally { probes.delete(probe) }
+  }
   if (input.type === "checkSettings") {
     if (tasks.size) throw Error("请等待正在运行的任务结束后更新配置")
     return
   }
-  if (input.type === "configure") {
+  if (input.type === "configureExtensions") {
+    library.extensions = input.extensions
+    for (const agent of agents.values()) agent.resetExtensions()
+  } else if (input.type === "configure") {
     if (!input.initial || !configured) {
       await library.configure(input.config, input.activate, input.invalid)
       for (const agent of agents.values()) agent.dispose()
@@ -115,7 +134,11 @@ async function handle(input: Input) {
     if (!library.sources.get(input.providerId)?.choices.includes(input.model)) throw Error("模型不可用")
     library.contexts.setWindow(input.providerId, input.model, input.size)
   }
-  else if (input.type === "metrics") return JSON.stringify(library.metrics(input))
+  else if (input.type === "rateRun") library.logs.rate(input)
+  else if (input.type === "metrics") {
+    const data = library.metrics(input)
+    return JSON.stringify(input.exportReport ? { schema:"pomelo.field.v1", incomplete:!!data.warning, tasks:data.report } : data)
+  }
   else if (input.type === "open" || input.type === "settings" || input.type === "init") throw Error("请通过主进程操作")
   else {
     const chat = library.get(input.id)

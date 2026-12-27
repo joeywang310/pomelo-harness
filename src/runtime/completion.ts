@@ -90,9 +90,10 @@ export class Completion {
       return
     }
 
-    const input = args as { path?: string; command?: string; patch?: string } | null
+    const input = args as { path?: string; command?: string; patch?: string; server?:string; tool?:string } | null
     const key = name === "shell" ? input?.command && "shell " + input.command :
       name === "edit_file" || name === "write_file" ? input?.path && "file " + input.path :
+      name === "mcp_call" && input?.server && input.tool ? "mcp " + input.server + " " + input.tool :
       name === "apply_patch" ? "patch " + patchPaths(input?.patch) :
       name === "update_plan" ? "update_plan" : undefined
     if (!key) return

@@ -31,6 +31,7 @@ export interface Outcome {
 }
 
 export interface Registry extends Map<string, Tool> {
+  skillMentions?: (prompt:string) => string[]
   outputs?: OutputStore
   dispose?(): void
 }

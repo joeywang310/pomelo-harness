@@ -17,6 +17,16 @@ export default function Metrics() {
   const [snapshot, update] = useState<{ query: Query; data: Dashboard }>()
   const data = snapshot?.query === query ? snapshot.data : undefined
   const [error, fail] = useState("")
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState("")
+  async function save() {
+    setSaving(true)
+    setMessage("")
+    try {
+      setMessage(await window.pomelo.send({...query, exportReport:true, ...(custom && {range:{from,to}})}))
+    } catch { setMessage("导出失败，请检查保存位置和后台连接") }
+    finally { setSaving(false) }
+  }
   const [revision, refresh] = useState(0)
   const [run, open] = useState<Link>()
   const [custom, customize] = useState(false)
@@ -98,6 +108,9 @@ export default function Metrics() {
               {Object.entries(states).map(([key,label])=><option key={key} value={key}>{label}</option>)}
             </select>
             <button onClick={reset}>重置</button>
+            <button disabled={saving || invalid || offline || !data?.count || !!error} onClick={save}
+              title="保存全部匹配任务的 JSON 统计，项目和模型以编号表示，不含对话和文件内容">{saving ? "正在导出…" : "导出统计"}</button>
+            <span role="status" className="muted">{message}</span>
             {custom && <div className="mc-range">
               <input type="datetime-local" aria-label="开始时间" value={start} onChange={e=>{begin(e.target.value);setQuery({...query,page:0})}}/>
               至 <input type="datetime-local" aria-label="结束时间" value={end} onChange={e=>{finish(e.target.value);setQuery({...query,page:0})}}/>

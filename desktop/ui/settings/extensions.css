@@ -1,0 +1,30 @@
+.extensions {min-width:0;padding:0;margin:0;border:0}
+.extension-heading,.extension-row,.extension-filters,.extension-filters label {display:flex;align-items:center;gap:8px}
+.settings-page .extension-heading h3 {margin:0;font-size:14px}
+.extensions section {margin-top:22px}
+.extensions b {font-weight:550;font-size:14px}
+.extensions p {font-size:12.5px;margin:5px 0 0}
+.settings-page .extensions .intro {font-size:13px;margin:6px 0 16px}
+.extensions [role=alert],.extensions .danger {color:var(--bad);overflow-wrap:anywhere}
+.extensions [role=status] {color:var(--ok)}
+.extensions button {flex:none;font-size:12px;gap:4px}
+.extensions button svg {width:14px;height:14px}
+.extensions button.extension-switch {width:32px;height:19px;background:var(--muted);border-radius:11px;justify-content:flex-start;padding:2px}
+.extension-switch span {width:15px;height:15px;background:white;border-radius:50%;box-shadow:0 1px 3px #0002}
+.extensions .extension-switch[aria-checked=true] {background:var(--ok);justify-content:flex-end}
+.follow-switch,.extension-form {padding:14px 16px;background:var(--wash);border:1px solid var(--rule);border-radius:14px}
+.extension-filters {gap:14px;flex-wrap:wrap;margin-top:12px;font-size:13px;accent-color:var(--ok)}
+.extension-filters label {gap:5px;cursor:pointer}
+.extension-filters label:nth-child(3) {border-left:1px solid var(--rule);padding-left:14px}
+.extension-empty {padding:16px;text-align:center;color:var(--description);font-size:13px;border:1px dashed var(--rule);border-radius:12px;margin-top:10px}
+.extension-row {border-bottom:1px solid var(--rule);padding:13px 0;gap:11px}
+.extension-row button:not(.secondary,.extension-switch):hover {color:var(--accent)}
+.extension-info {flex:1;min-width:0}
+.extension-info .extension-heading>:is(small,span) {flex:none;font-size:11px}
+.extension-info .extension-heading span {color:var(--secondary);background:var(--wash);border:1px solid var(--rule);border-radius:6px;padding:1px 5px}
+.extension-info code {font-size:12px;color:var(--ok);user-select:text;overflow-wrap:anywhere}
+.extension-form {margin-top:12px}
+.extension-form label {display:block;font-size:13px}
+.extension-form label+label {margin-top:10px}
+.extension-form .field {display:block;width:100%;padding:7px 9px;margin-top:5px;font-size:13px;background:var(--paper)}
+.extension-form textarea {height:118px;resize:vertical;font-family:Menlo,monospace}

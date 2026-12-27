@@ -1,3 +1,4 @@
+import { verdicts, type Verdict } from "./verdicts"
 import { z } from "zod"
 import type { CheckpointOverview } from "./agent/context-store"
 import { contextSettings, windowSize, type ContextSettings } from "../src/runtime/context/policy"
@@ -48,7 +49,8 @@ export const command = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("reply"), id, token: id, answer: z.union([text, z.boolean()]) }),
   z.strictObject({ type: z.literal("mode"), id, mode: permission }),
   z.strictObject({ type: z.literal("model"), id, providerId: text.max(64), model: text.max(200) }),
-  z.strictObject({ type: z.literal("metrics"), days: z.union([z.literal(1), z.literal(7), z.literal(30), z.literal(0)]),
+  z.strictObject({ type:z.literal("rateRun"), id, run:id, verdict:z.enum(verdicts) }),
+  z.strictObject({ type: z.literal("metrics"), exportReport:z.literal(true).optional(), days: z.union([z.literal(1), z.literal(7), z.literal(30), z.literal(0)]),
     root: path.optional(), provider: text.max(320).optional(), model: text.max(320).optional(),
     version: text.max(64).optional(), state: z.enum(["active","success","error","cancelled","interrupted"]).optional(),
     range: z.strictObject({ from:z.int().nonnegative(), to:z.int().positive() }).refine(v => v.from < v.to).optional(),
@@ -62,6 +64,8 @@ export const command = z.discriminatedUnion("type", [
 export type Command = z.infer<typeof command>
 export type Input = Command | { type: "folder"; root: string } | { type: "shutdown" } | { type: "detach" }
   | { type: "tryManual"; command: Extract<Command, { type: "save" | "terminal" }> }
+  | { type:"configureExtensions"; extensions:Config["extensions"] }
+  | { type:"probeMcp"; id:string; revision:string }
   | { type: "checkSettings" } | { type: "configure"; config: Config; activate?: string; initial?: boolean; invalid?: boolean }
 export type Entry =
   | { type: "user" | "assistant" | "note" | "error" | "warning"; text: string; turnId?: string; excluded?: boolean; decision?: string; checkpoint?: TaskCheckpoint }
@@ -127,6 +131,13 @@ export interface LogItem {
   provider?: string
   model?: string
   version?: string
+  verdict?: Verdict
+  diagnostics?: {
+    manual: boolean; maxSteps: number; recoveries: number; backoffMs: number
+    folded: number; savedTokens: number; compactions: number; goals?: number
+    review?: "none" | "pending" | "passed" | "failed"
+    pendingJobs?: number
+  }
   checkConfigured?: boolean
   review?: boolean
   compact?: boolean

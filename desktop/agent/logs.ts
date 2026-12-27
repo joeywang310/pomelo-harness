@@ -54,6 +54,13 @@ export class LogStore {
     return { tasks, items, warning: this.warning }
   }
 
+  rate({ id, run, verdict }: Extract<Command,{type:"rateRun"}>) {
+    const result = this.db.prepare("UPDATE logs SET meta=json_set(meta,'$.verdict',?) WHERE chat=? AND run=? AND kind='task' AND json_valid(meta) AND json_extract(meta,'$.state') != 'active'")
+      .run(verdict,id,run)
+    if (!result.changes) throw Error("任务尚未结束或已删除")
+    this.notify(id)
+  }
+
   remove(id: string) { this.db.prepare("DELETE FROM logs WHERE chat=?").run(id) }
 }
 
@@ -97,7 +104,7 @@ export class RunLog {
     this.store.save(this.chat, item, output)
   }
 
-  start(prompt: string, provider: string, model: string, mode: string, maxSteps: number, check?: string) {
+  start(prompt: string, provider: string, model: string, mode: string, maxSteps: number, check?: string, manual = false) {
     this.answer = ""
     this.run = randomUUID()
     this.step = 0
@@ -107,6 +114,8 @@ export class RunLog {
     this.notice = undefined
     this.task = this.begin("task", prompt, provider + " · " + model, this.encode({ prompt, provider, model, mode, maxSteps, check }),
       { provider: this.clean(provider), model: this.clean(model), version, checkConfigured: !!check })
+    // 诊断随结束记录一起写入。崩溃中断时保留原有事件，避免把未知值误记成零。
+    this.task.diagnostics = { manual, maxSteps, recoveries:0, backoffMs:0, folded:0, savedTokens:0, compactions:0 }
     return this.run
   }
 
@@ -133,13 +142,20 @@ export class RunLog {
   }
 
   record(event: Event, cancelled = false) {
+    const d = this.task?.diagnostics
+    if (d) {
+      if (event.type === "prune") { d.folded += event.result.count; d.savedTokens += event.result.saved }
+      if (event.type === "recovering") { d.recoveries++; d.backoffMs += event.delay }
+      if (event.type === "compacted") d.compactions++
+      if (event.type === "task_checkpoint") d.goals = event.checkpoint.goals.length
+    }
     if (event.type === "notice") this.notice = event.text
     if (event.type === "usage") this.stats = event.stats
     if (event.type === "step") { this.step = event.number; this.review = !!event.review; this.summary = event.summary }
     if (event.type === "call") {
       const { name, callId, args } = event
       const o = args as Record<string, unknown> | null
-      const note = String(o?.path ?? o?.command ?? o?.pattern ?? o?.question ?? o?.url ?? o?.query ?? o?.process_id ?? callId ?? "")
+      const note = String(o?.path ?? o?.command ?? o?.pattern ?? o?.question ?? o?.url ?? o?.query ?? o?.process_id ?? o?.server ?? o?.skill ?? callId ?? "")
       this.tools.set(callId, this.begin(callId ? "tool" : "check", callId ? name : "任务验收", note,
         this.encode({ callId, name, arguments: args }), { lane: event.lane, queueMs: event.queueMs,
           parallel: event.parallel, groupParallel: event.groupParallel, executed: event.executed, position: event.position }))
@@ -170,7 +186,7 @@ export class RunLog {
   }
 
   approval(request: Request | { action: "ask"; question: string }, auto: boolean) {
-    const names = { web:"联网", stdin:"进程输入", budget:"增加预算", read:"外部读取", write:"写入", list:"外部目录", search:"外部搜索" }
+    const names = { mcp_connect:"连接 MCP", mcp_call:"执行 MCP", web:"联网", stdin:"进程输入", budget:"增加预算", read:"外部读取", write:"写入", list:"外部目录", search:"外部搜索" }
     const note = request.action === "ask" ? request.question : request.action === "shell"
       ? (request.check ? "验收" : "命令") + " · " + request.command
       : names[request.action] + " · " + request.target.split("/").at(-1)
@@ -185,6 +201,10 @@ export class RunLog {
 
   finish(state: State, text: string, turn?: import("../../src").TurnResult) {
     if (!this.task) return
+    if (turn && this.task.diagnostics) {
+      this.task.diagnostics.review = turn.review
+      this.task.diagnostics.pendingJobs = turn.pendingJobs
+    }
     if (this.current) this.end(this.current, state, this.encode({ text }))
     for (const item of this.tools.values()) this.end(item, state, this.encode({ text }))
     this.tools.clear()

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, utilityProcess } from "electron"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { writeFile } from "node:fs/promises"
 import { mkdirSync } from "node:fs"
 import { command, type Input, type Result } from "./protocol"
 import { Settings } from "./settings/settings"
@@ -93,6 +94,16 @@ app.whenReady().then(() => {
     const parsed = command.safeParse(raw)
     if (!parsed.success) throw Error("参数格式不正确，请检查填写的内容")
     const input = parsed.data
+    if (input.type === "metrics" && input.exportReport) {
+      const report = await request(input)
+      const result = await dialog.showSaveDialog(win, {
+        title:"导出筛选范围内所有任务的统计", defaultPath:"pomelo-"+Date.now()+".json",
+        filters:[{name:"JSON",extensions:["json"]}]
+      })
+      if (result.canceled || !result.filePath) return ""
+      await writeFile(result.filePath, report, {mode:0o600})
+      return "已导出任务统计"
+    }
     if (!worker && input.type === "init") startWorker()
     if (input.type === "settings" || input.type === "init") return settings.handle(input, request)
     if (settings.busy && (input.type === "resumeQueue" || input.type === "send" || input.type === "compact" || input.type === "model")) throw Error("请等待供应商更新完成")
@@ -144,5 +155,5 @@ app.on("will-quit", event => {
   if (stopping) return
   stopping = true
   worker.postMessage({ serial: 0, input: { type: "shutdown" } })
-  setTimeout(() => worker?.kill(), 3000).unref()
+  setTimeout(() => worker?.kill(), 5500).unref()
 })

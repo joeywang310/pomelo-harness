@@ -11,7 +11,7 @@ export type PruneMode = "duplicates" | "auto" | "manual"
 export interface Pruned { count: number; saved: number }
 
 const foldable = new Set(["read_file", "list_dir", "glob", "grep", "git_diff", "git_status", "web_fetch", "web_search",
-  "shell", "process_output", "process_list", "read_tool_output"])
+  "mcp_list_tools", "mcp_call", "load_skill", "shell", "process_output", "process_list", "read_tool_output"])
 const outputRef = /read_tool_output output_id=([a-f0-9-]{36})/
 const folded = new WeakSet<Message>()
 const readIdentities = new WeakMap<Message, string>()

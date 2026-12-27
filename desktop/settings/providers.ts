@@ -1,3 +1,4 @@
+import { extensionName, followSettings, type ExtensionConfig } from "../../src/extensions/settings"
 import { z } from "zod"
 import { limitsSchema } from "../../src/runtime/budget/meter"
 import { priceSchema } from "../../src/runtime/budget/usage"
@@ -47,6 +48,14 @@ export type PrivateProfile = Profile & { linked?: boolean; key?: string; keyRef?
 // 任何一次编辑都携带原 ID。新建时不能无意覆盖同名配置，编辑时不能借另一个 ID 读取密钥。
 const credential = { editing: z.boolean(), key: z.string().trim().max(4096).regex(/^[^\r\n\x00]*$/) }
 export const settingsCommand = z.discriminatedUnion("action", [
+  z.strictObject({ action:z.literal("extensionList") }),
+  z.strictObject({ action:z.literal("extensionFolder") }),
+  z.strictObject({ action:z.literal("extensionTest"), id:z.string().max(160), revision:z.string().regex(/^[a-f0-9]{64}$/) }),
+  z.strictObject({ action:z.literal("extensionFollow"), options:followSettings }),
+  z.strictObject({ action:z.literal("extensionEnable"), id:z.string().max(160), enabled:z.boolean() }),
+  z.strictObject({ action:z.literal("extensionRemove"), id:z.uuid() }),
+  z.strictObject({ action:z.literal("extensionMcp"), id:z.uuid().optional(), name:extensionName, json:z.string().max(100000) }),
+  z.strictObject({ action:z.literal("extensionSkill"), id:z.uuid().optional(), directory:z.string().min(1).max(4096) }),
   z.strictObject({ action: z.literal("ccList") }),
   z.strictObject({ action: z.literal("ccTest"), tools:z.boolean().optional(), id: providerId, stream: z.boolean() }),
   z.strictObject({ action: z.literal("ccLink"), ids: z.array(providerId).min(1).max(100), stream: z.boolean() }),
@@ -61,6 +70,7 @@ export const settingsCommand = z.discriminatedUnion("action", [
 ])
 export type SettingsCommand = z.infer<typeof settingsCommand>
 export type Config = {
+  extensions?:ExtensionConfig
   search?: z.infer<typeof searchProfile> & { key?: string }
   profiles: PrivateProfile[]
   defaultId: string

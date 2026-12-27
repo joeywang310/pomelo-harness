@@ -1,3 +1,4 @@
+import { verdicts } from "../verdicts"
 import type { DatabaseSync } from "node:sqlite"
 import type { Command, LogItem, Thread } from "../protocol"
 
@@ -13,6 +14,7 @@ export interface Link {
   entry?: number
 }
 export interface Run extends Link {
+  verdict?: LogItem["verdict"]
   label: string
   state: LogItem["state"]
   duration?: number
@@ -90,6 +92,13 @@ export function metrics(db: DatabaseSync, chats: ReadonlyMap<string, Pick<Thread
   const issues = new Map<string,number>()
   const issue = (name: string) => issues.set(name,(issues.get(name) ?? 0)+1)
   const runs: Run[] = []
+  const report: object[] | undefined = query.exportReport ? [] : undefined
+  const modelsById = new Map<string,number>()
+  const projects = new Map<string,number>()
+  function alias(map:Map<string,number>, key:string) {
+    if (!map.has(key)) map.set(key,map.size+1)
+    return map.get(key)
+  }
   let count = 0, completedAndPassed = 0, occupied = 0, checked = 0, passed = 0, firstPassed = 0, retries = 0, steers = 0, peak: number | undefined
   for (const row of tasks.iterate(from,to)) {
     const chat = String(row.chat)
@@ -120,6 +129,7 @@ export function metrics(db: DatabaseSync, chats: ReadonlyMap<string, Pick<Thread
     const group = byModel.get(key) ?? { provider, model, ...usage() }
     byModel.set(key,group)
     const current = usage()
+    let failures = 0, refused = 0, skipped = 0, clipped = 0, interventions = 0, returns = 0, approvals = 0
     let steps = 0, calls = 0, attempts = 0
     let lastCheck: LogItem["state"] | undefined
     let denied = false, invalidated = false
@@ -133,6 +143,9 @@ export function metrics(db: DatabaseSync, chats: ReadonlyMap<string, Pick<Thread
         item.duration = undefined
         warning = incomplete
       }
+      if (item.kind === "approval" && !item.automatic) approvals++
+      if (item.kind === "steer") interventions++
+      if (item.kind === "retry") returns++
       steps = Math.max(item.step,steps)
       if (item.kind === "http") {
         let charged = group
@@ -154,6 +167,10 @@ export function metrics(db: DatabaseSync, chats: ReadonlyMap<string, Pick<Thread
         }
       } else if (item.kind === "tool") {
         calls++
+        if (item.refused) refused++
+        if (item.executed === false) skipped++
+        if (item.state === "error" && !item.refused && item.executed !== false) failures++
+        if (item.truncated) clipped++
         const toolKey = JSON.stringify([item.label,item.lane])
         const t = tools.get(toolKey) ?? toolStats(item.label,item.lane)
         tools.set(toolKey,t)
@@ -211,15 +228,31 @@ export function metrics(db: DatabaseSync, chats: ReadonlyMap<string, Pick<Thread
     const check = lastCheck === "success" ? "已通过" : lastCheck === "error" ? "未通过" :
       lastCheck === "active" ? "验收中" : lastCheck === "cancelled" ? "已取消" : denied ? "已拒绝" :
       invalidated ? "待重新验收" : task.checkConfigured === false ? "未配置" : task.checkConfigured ? "未执行" : "未知"
+    const verdict = task.verdict && verdicts.includes(task.verdict) ? task.verdict : "未评价"
+    if (report) {
+      // 仅投影统计字段。模型和项目只在本次导出内编号，不序列化原始日志或筛选条件。
+      const d = task.diagnostics
+      report.push({
+        trace: /^[a-f0-9-]{36}$/i.test(run) ? run : undefined,
+        version: /^\d+\.\d+\.\d+$/.test(version) ? version : undefined,
+        project:alias(projects,thread.root), model:alias(modelsById,key),
+        state, verdict, steps, durationMs:duration, usage:current,
+        tools:{calls, failures, refused, skipped, clipped}, interventions, approvals, returns,
+        acceptance:{attempts, result:check},
+        diagnostics:d && { manual:d.manual, maxSteps:d.maxSteps, goals:d.goals, review:d.review,
+          pendingJobs:d.pendingJobs, recoveries:d.recoveries, backoffMs:d.backoffMs,
+          folded:d.folded, savedTokens:d.savedTokens, compactions:d.compactions }
+      })
+    }
     if (count >= query.page*pageSize && runs.length < pageSize) {
-      runs.push({ chat, run, label, started, duration, state, provider, model, version, steps, calls, check, usage: current })
+      runs.push({ chat, run, verdict, label, started, duration, state, provider, model, version, steps, calls, check, usage: current })
     }
     count++
   }
 
   const ranking = [...tools.values()].sort((a,b) => b.calls-a.calls).map(({ times,queue,...t }) =>
     ({ ...t, duration: timings(times), wait: timings(queue) }))
-  return { warning, count, states, completedAndPassed, occupied, checked, passed, firstPassed, steers, retries, peak, totals,
+  return { report, warning, count, states, completedAndPassed, occupied, checked, passed, firstPassed, steers, retries, peak, totals,
     outputPerSecond: responseMs ? 1000*generated/responseMs : undefined,
     durations: timings(durations), latencies: timings(latencies), headers: timings(headers),
     providers: [...providers].sort(), models: [...models].sort(), versions: [...versions].sort(),

@@ -12,6 +12,9 @@ export const help = `Pomelo ${version} · npm start -- [选项]
   --allow-shell        免确认运行任意命令，无沙箱
   --full-access        完全权限，免确认联网、写入、访问外部路径和执行命令
   --read-only          仅注册只读工具和计划，禁用命令与外部路径
+  --extensions <文件>   从指定 JSON 加载 mcpServers 和 skills 目录
+  --cc-switch          只读关联 CC Switch 中 Claude Code、Codex 已启用的 MCP 与技能
+                       非交互执行 MCP 需 --full-access，仅使用可信配置
   --profile <模式>     quick 12、standard 32、deep 80、continuous 128（每 32 步确认）
                        deep 和 continuous 启用复杂任务复核
   --retry-transient    短期限流或服务暂不可用时最多重试两次，可能额外计费
@@ -50,6 +53,8 @@ export function options() {
     "allow-shell": { type: "boolean" },
     "full-access": { type: "boolean" },
     "allow-web": { type: "boolean" },
+    extensions: { type: "string" },
+    "cc-switch": { type: "boolean" },
     profile: { type: "string" },
     "retry-transient": { type: "boolean" },
     review: { type: "boolean" },
