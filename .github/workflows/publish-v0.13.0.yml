@@ -1,0 +1,72 @@
+name: Publish Pomelo v0.13.0
+on:
+  push:
+    branches: [release/v0.13.0]
+    paths: [.github/workflows/publish-v0.13.0.yml]
+permissions:
+  contents: read
+env:
+  SOURCE_COMMIT: ded9e41a39e935a6b4b20bb3e42f1779ef7d3373
+  ARCHIVE: Pomelo-0.13.0-mac-arm64.zip
+jobs:
+  package:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: |
+          test "$(uname -m)" = arm64
+          test "$(node -p "require('./package.json').version")" = 0.13.0
+          npm ci
+          npm run typecheck
+          npm test
+          npm run test:cli
+          npm run pack:mac
+      - name: Verify packaged app
+        run: |
+          app="$PWD/release/0.13.0/mac-arm64/Pomelo.app"
+          codesign --verify --deep --strict "$app"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = 0.13.0
+          export POMELO_APP="$app/Contents/MacOS/Pomelo"
+          node scripts/desktop/turn-test.mjs
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$ARCHIVE"
+          unzip -tq "$ARCHIVE"
+          shasum -a 256 "$ARCHIVE" > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pomelo-arm64
+          retention-days: 1
+          compression-level: 0
+          path: |
+            Pomelo-0.13.0-mac-arm64.zip
+            SHA256SUMS
+  publish:
+    needs: package
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pomelo-arm64
+      - run: sha256sum -c SHA256SUMS
+      - name: Publish verified files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create v0.13.0 "$ARCHIVE" SHA256SUMS --target "$SOURCE_COMMIT" \
+            --title 'Pomelo v0.13.0 · 任务控制与验收' \
+            --notes '支持暂停重判、待办队列与恢复、独立任务预算、后台验证和复核步数预留。修复验收期间收到插话时丢失失败证据的问题。
+
+          提供 Apple Silicon 版 macOS 应用与 SHA256SUMS。应用使用临时签名，未经 Apple 公证。
+
+          [使用说明与验收方法](https://github.com/joeywang310/pomelo-harness/blob/v0.13.0/docs/v0.13.md)'
