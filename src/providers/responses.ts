@@ -32,7 +32,7 @@ export function responsesModel(base: string, model: string, key: string, tools: 
       }
     }
     const data = await postModel(base + "/responses", headers, {
-      model, input, store: false, tools: meter?.review || !definitions.length ? undefined : definitions
+      model, input, store: false, tools: meter?.review || meter?.noTools || !definitions.length ? undefined : definitions
     }, signal, http, observe, meter, "responses", delta)
     const parsed = response.safeParse(data)
     if (!parsed.success) {

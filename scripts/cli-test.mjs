@@ -98,7 +98,7 @@ try{
   const list=await command("/tools","Ask the user")
   for (const name of ["list_dir","glob","grep","read_file","write_file","edit_file","apply_patch","shell",
     "process_list","process_output","process_stop","write_stdin","git_status","git_diff","web_fetch","web_search",
-    "read_tool_output","update_plan","ask_user"]) assert.ok(list.includes(name+" ·"),name)
+    "project_info","review_context","read_tool_output","update_plan","ask_user"]) assert.ok(list.includes(name+" ·"),name)
   await command("/context","自动压缩阈值")
   await command("/steer idle","当前没有任务")
   await command("/plan","暂无计划")
@@ -120,7 +120,7 @@ try{
   await command("/cancel","队列已清空")
   await absent("cancelled.txt")
   await command("/absolute/example","DONE(/absolute/example)")
-  console.log("PASS · 19 个工具可见、计划、审批、拒绝、提问、取消与绝对路径")
+  console.log("PASS · 21 个工具可见、计划、审批、拒绝、提问、取消与绝对路径")
   await command("job","仅允许本次操作？")
   await command("y","DONE(job)")
   const jobs=await command("/processes",'"status":"running"')

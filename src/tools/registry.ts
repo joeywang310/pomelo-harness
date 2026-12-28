@@ -6,6 +6,8 @@ import { OutputStore } from "../runtime/output/store"
  * clear 后同一份注册表仍可复用，因此清理回调必须可重复执行。
  */
 export class ToolSet extends Map<string, Tool> {
+  buildSnapshot?: (signal:AbortSignal)=>Promise<string>
+  staleChecks?: (ids:string[],signal:AbortSignal)=>Promise<string[]>
   skillMentions?: (prompt:string) => string[]
   readonly outputs = new OutputStore()
   private cleanup: (() => void)[] = []

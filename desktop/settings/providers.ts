@@ -1,4 +1,5 @@
 import { extensionName, followSettings, type ExtensionConfig } from "../../src/extensions/settings"
+import { projectSettings } from "../../src/tools/project/config"
 import { z } from "zod"
 import { limitsSchema } from "../../src/runtime/budget/meter"
 import { priceSchema } from "../../src/runtime/budget/usage"
@@ -23,6 +24,7 @@ export const agentPreset = z.strictObject({
   mode: permission, maxSteps: z.int().min(1).max(128),
   concurrency: z.int().min(1).max(16).optional(), review: z.boolean().optional(),
   continuous: z.boolean().optional(), retryTransient: z.boolean().optional(),
+  javaProjects: z.array(projectSettings).max(128).optional(),
   limits: limitsSchema.optional(),
   prices: z.array(z.strictObject({
     providerId: z.union([providerId, z.literal("@local")]), model: modelId, price: priceSchema

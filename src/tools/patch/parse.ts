@@ -48,7 +48,12 @@ export function parsePatch(patch: string) {
           if (line[0] !== "-") hunk.after.push(line.slice(1))
           if (line[0] !== " ") changed = true
         }
-        if (!changed) throw Error("Empty update hunk: " + path)
+        // 模型可能用单独的上下文块定位后一个修改块。沿用 updateText 的唯一匹配
+        // 和顺序校验，不丢弃定位条件，也不接受只有定位、没有修改的补丁。
+        if (!changed && !(hunk.before.length && lines[i]?.startsWith("@@"))) {
+          throw Error("Empty update hunk: " + path + " at patch line " + (i+1) +
+            ". No files changed. Each @@ needs a + or - line. Remove trailing @@ or include edits after the context.")
+        }
         if (lines[i] === "*** End of File") {
           hunk.atEnd = true
           i++

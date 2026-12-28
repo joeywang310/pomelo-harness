@@ -18,6 +18,21 @@ async function fixture(policy: Policy = { write: true }) {
   }
 }
 
+test("validate context-only locator hunks, reject dangling or ambiguous locators before editing",async()=>{
+  const f=await fixture()
+  const text="first\nx\nsecond\nx\n"
+  try {
+    await f.write("a",text)
+    const header="*** Update File: a\n@@\n"
+    for(const bad of [" second"," second\n@@"," missing\n@@\n-x\n+y"," x\n@@\n-x\n+y","@@\n-x\n+y"]) {
+      await expect(f.apply(header+bad)).rejects.toThrow()
+      expect(await f.read("a")).toBe(text)
+    }
+    await f.apply(header+" second\n@@\n-x\n+y")
+    expect(await f.read("a")).toBe("first\nx\nsecond\ny\n")
+  } finally {await f.close()}
+})
+
 test("one preview covers update, add, delete and move, preserving file mode and line endings", async () => {
   const diffs: string[] = []
   const f = await fixture({ approve: async r => {

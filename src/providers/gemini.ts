@@ -53,7 +53,7 @@ export function geminiModel(base: string, model: string, key: string, tools: Map
 
     const headers: Record<string, string> = key ? { "x-goog-api-key": key } : {}
     const data = await postModel(url, headers, {
-      systemInstruction: { parts: system }, contents, tools: meter?.review || !functions.length ? undefined : [{ functionDeclarations: functions }]
+      systemInstruction: { parts: system }, contents, tools: meter?.review || meter?.noTools || !functions.length ? undefined : [{ functionDeclarations: functions }]
     }, signal, http, observe, meter, "gemini", delta)
     const parsed = result.safeParse(data)
     if (!parsed.success) throw Error("Gemini 响应格式异常，请检查模型或服务配置。")

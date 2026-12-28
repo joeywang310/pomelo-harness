@@ -29,6 +29,7 @@ function quotes(previous: string[], turns: Turn[], budget: number) {
 // 恢复和运行时使用同一投影。整轮摘要替代前缀，轮内摘要只缩短所属任务的工具链。
 export class ContextManager {
   readonly turns: Turn[] = []
+  private nextReadCleanup=32000
   private prefix?: Checkpoint
   private partials = new Map<string, { checkpoint: Checkpoint; message: Message }>()
 
@@ -92,13 +93,22 @@ export class ContextManager {
   }
 
   prune(mode: PruneMode, preview = false) {
-    return pruneTools(this.turns, mode, this.store, preview)
+    const result=pruneTools(this.turns, mode, this.store, preview)
+    if (!preview && result.saved) this.nextReadCleanup=32000
+    return result
   }
 
   // 判定点位于适配器完成协议转换之后、发送 HTTP 与申请累计额度之前。
-  stage(input: number, policy: ContextBudget) {
+  stage(input: number, policy: ContextBudget, warmPrefix = false) {
     const trigger = policy.autoCompact ? policy.trigger : policy.inputLimit
-    if (!policy.autoPrune || input < Math.min(trigger, policy.window * 0.60)) return
+    if (!policy.autoPrune) return
+    if (input < Math.min(trigger, policy.window * 0.60)) {
+      // 上次实际命中至少八成时，合并早期清理，避免频繁改写长前缀。
+      // 达到窗口压力线后仍按原策略清理。任务累计 Token 限额始终按完整输入计算。
+      if (input<this.nextReadCleanup || warmPrefix && input<80_000) return
+      this.nextReadCleanup=input+8000
+      return "long"
+    }
     return input >= Math.min(trigger, policy.window * 0.75) ? "auto" : "duplicates"
   }
 

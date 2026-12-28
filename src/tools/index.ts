@@ -1,4 +1,5 @@
 import type { Catalog } from "../extensions/catalog"
+import { projectTools } from "./project"
 import { webTools } from "./web"
 import { ToolSet } from "./registry"
 import { z } from "zod"
@@ -21,6 +22,7 @@ export async function workspace(root: string, policy: Policy = {}, extensions?:C
   const tools = new ToolSet()
   searchTools(tools, fs)
   fileTools(tools, fs)
+  await projectTools(tools, fs)
   processTools(tools, fs)
   webTools(tools, policy)
 

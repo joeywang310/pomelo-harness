@@ -111,6 +111,8 @@ try {
     await p.waitForFunction(element => !element.isConnected, card, { timeout:5000 })
   }
   await p.locator("article").waitFor()
+  await p.locator(".tool-history > summary").first().click()
+  await p.locator(".tool.success summary").first().waitFor()
   const tools=await p.locator(".tool.success summary").allInnerTexts()
   console.log(tools)
   for (const name of ["搜索代码","编辑文件","执行命令","查看差异","任务验收"]) assert.ok(tools.some(s=>s.includes(name)),name)

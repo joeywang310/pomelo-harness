@@ -28,8 +28,8 @@ function encode(history: readonly Message[], originals: WeakMap<Reply, object[]>
     const blocks = messages.at(-1)!.content
     if (m.role === "tool") {
       // Session 统一写入 { ok, output }。这里保留调用 ID，再把失败标记映射到 is_error。
-      const { ok, output } = JSON.parse(m.content)
-      blocks.push({ type: "tool_result", tool_use_id: m.tool_call_id, content: output, is_error: !ok })
+      const { ok, output, runtime } = JSON.parse(m.content)
+      blocks.push({ type: "tool_result", tool_use_id: m.tool_call_id, content: runtime ? output+"\n"+runtime : output, is_error: !ok })
       continue
     }
     const original = m.role === "assistant" && originals.get(m)
@@ -59,7 +59,7 @@ export function anthropicModel(base: string, model: string, auth: Record<string,
   }))
   return async (history, signal, observe, meter, delta) => {
     const data = await postModel(url, { ...auth, "anthropic-version": "2023-06-01" }, {
-      model, max_tokens: 4096, ...encode(history, originals), tools: meter?.review || !definitions.length ? undefined : definitions
+      model, max_tokens: 4096, ...encode(history, originals), tools: meter?.review || meter?.noTools || !definitions.length ? undefined : definitions
     }, signal, http, observe, meter, "anthropic", delta)
     const parsed = response.safeParse(data)
     if (!parsed.success) throw Error("模型返回格式异常，请检查是否支持 Claude Messages。")

@@ -1,3 +1,4 @@
+import { version } from "../../package.json"
 import { Changes } from "./changes"
 import { ccSource } from "../settings/cc"
 import type { SummaryTarget } from "../../src/runtime/context/run"
@@ -44,8 +45,13 @@ export class Library {
       CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS selection (slot INTEGER PRIMARY KEY, id TEXT NOT NULL);
     `)
+    const durations=new Map(this.db.prepare("SELECT run,json_extract(meta,'$.duration') AS ms FROM logs WHERE kind='task' AND json_valid(meta)").all()
+      .filter(row=>typeof row.ms==="number").map(row=>[String(row.run),Number(row.ms)]))
     for (const row of this.db.prepare("SELECT body FROM threads").all()) {
       const chat: Thread = JSON.parse(String(row.body))
+      for (const entry of chat.entries) {
+        if (entry.type==="user" && entry.turnId && entry.checkpoint?.elapsedMs==null) entry.elapsedMs=durations.get(entry.turnId)
+      }
       if (chat.queue?.length) chat.queuePaused = true
       chat.providerId ??= "@local" // 旧版会话使用本地来源，新增供应商不能挪用历史上下文。
       this.chats.set(chat.id, chat)
@@ -169,7 +175,7 @@ export class Library {
       contextSettings: this.contexts.settings, windows: this.contexts.windows,
       search: { ready: !!this.search, auth: this.searchAuth },
       chat, checkpoints: chat && this.contexts.overview(chat.id),
-      threads, activeId, defaultId: this.defaultId, providers: this.cards, agent: this.agent,
+      runtimeVersion:version, threads, activeId, defaultId: this.defaultId, providers: this.cards, agent: this.agent,
       warning: this.warning || (this.sources.has(activeId) ? undefined : "当前供应商未配置或密钥不可用，请在设置中选择模型。")
     }
   }

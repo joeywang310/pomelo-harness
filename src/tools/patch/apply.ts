@@ -126,7 +126,7 @@ async function commit(fs: Paths, seen: Map<string, string>, changes: Mutation[],
 
 export function patchTool(fs: Paths, seen: Map<string, string>) {
   return tool(
-    "Apply a workspace patch. Lines: *** Begin Patch, *** Update File: path, optional *** Move to: path, @@ then exact lines prefixed by space/context, -/remove or +/add. Also *** Add File: path with + lines or *** Delete File: path. Finish with *** End Patch. Each path once. Read before editing.",
+    "Apply a workspace patch. Lines: *** Begin Patch, *** Update File: path, optional *** Move to: path, @@ then exact lines prefixed by space/context, -/remove or +/add. Also *** Add File: path with + lines or *** Delete File: path. Each @@ block needs an edit. No trailing @@. Finish with *** End Patch. Each path once. Read before editing.",
     z.strictObject({ patch: z.string().min(1).max(1_000_000) }),
     async ({ patch }, signal) => {
       const changes = await prepare(fs, seen, patch, signal)

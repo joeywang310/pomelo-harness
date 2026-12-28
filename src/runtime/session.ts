@@ -27,14 +27,15 @@ export type Event =
   | { type: "usage"; stats: Stats }
   | { type: "step"; number: number; review?: boolean; summary?: { model: string; provider: string } }
   | { type: "compacted"; record: Checkpoint }
-  | { type: "call"; callId?: string; name: string; args: unknown; lane?: Lane; queueMs?: number; parallel?: number; groupParallel?: number; position?: number; executed?: boolean }
-  | { type: "tool"; callId?: string; name: string; ok: boolean; output: string; rawChars?: number; truncated?: boolean; refused?: boolean
+  | { type: "call"; callId?: string; name: string; requestedName?:string; args: unknown; lane?: Lane; queueMs?: number; parallel?: number; groupParallel?: number; position?: number; executed?: boolean }
+  | { type: "tool"; callId?: string; name: string; ok: boolean; output: string; observation?:import("./evidence").Observation; rawChars?: number; truncated?: boolean; refused?: boolean
       rawTokens?: number; sentTokens?: number; captureClipped?: boolean; outputClipped?: boolean; skipped?: boolean; cancelled?: boolean }
-  | { type: "notice"; text: string }
+  | { type: "notice"; text: string; stage?: {report:string;draft:string} }
   | { type: "retry"; reason: string; source?: "completion" | "check" | "review" }
   | { type: "done"; answer: string }
 
 export interface Options extends Invocation {
+  autoProject?: boolean
   pauseOnError?: boolean
   // 宿主可动态声明本次是否真的配置了验收命令。
   hasCheck?: () => boolean

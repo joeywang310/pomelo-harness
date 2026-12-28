@@ -66,6 +66,9 @@ article {margin-top:23px;font-size:14.5px;line-height:1.8;overflow-wrap:anywhere
 .tool summary svg {height:15px;width:15px}
 .tool.success summary svg:first-child {color:var(--ok)}
 .tool.error summary svg:first-child {color:var(--bad)}
+.tool.inconclusive summary svg:first-child {color:var(--muted)}
+.tool-fact {margin:4px 4px 10px 28px;overflow-wrap:anywhere;user-select:text}
+.tool-fact small {display:block;color:var(--muted);margin-top:4px}
 .tool summary code {color:var(--muted);font-size:12px}
 .tool summary:hover {color:var(--ink)}
 .tool .chevron {color:var(--muted);width:12px}
@@ -153,3 +156,11 @@ pre.patch {padding:7px 0;max-height:23vh}
 .turn-actions button svg {width:14px;height:14px}
 .composer .turn-actions {padding:0 0 5px 6px;border-bottom:1px solid var(--line)}
 .approval .actions {flex-wrap:wrap}
+
+.tool-history {margin:12px 0}
+.tool-history>summary {display:flex;gap:5px;align-items:center;width:fit-content;max-width:100%;cursor:pointer;color:var(--muted);font-size:13px;line-height:1.6;padding:5px 0;list-style:none;font-variant-numeric:tabular-nums}
+.tool-history>summary::-webkit-details-marker {display:none}
+.tool-history>summary:hover {color:var(--ink)}
+.tool-history>summary svg {width:15px;height:15px;transform:rotate(-90deg)}
+.tool-history[open]>summary svg {transform:none}
+.stage-draft {border-left:2px solid var(--line);padding-left:14px;margin:14px 0;overflow-wrap:anywhere}

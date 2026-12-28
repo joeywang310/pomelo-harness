@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test"
 import { chatModel, type Message } from "../../src/providers/model"
 import { Session, type Event } from "../../src/runtime/session"
+import { ContextManager } from "../../src/runtime/context/manager"
+import { TaskMeter } from "../../src/runtime/budget/meter"
 import { OutputStore } from "../../src/runtime/output/store"
 import { contextBudget, defaults } from "../../src/runtime/context/policy"
 import { pruneTools, type Turn } from "../../src/runtime/context/prune"
@@ -13,6 +15,23 @@ function batch(name: string, output: string, args = "{}", ok=true): Message[] {
 
 const read = (text:string, offset=1) => batch("read_file", text, JSON.stringify({path:"a",offset}))
 const large = "一段文件内容".repeat(200)
+
+test("only actual cache hits defer early pruning, never window pressure or hard limits",()=>{
+  const policy=contextBudget("custom",200_000)
+  const memory=new ContextManager("system")
+  const meter=new TaskMeter()
+  meter.record({usage:{prompt_tokens:50000,completion_tokens:10,prompt_cache_hit_tokens:40000}})
+  expect(meter.warmPrefix).toBeTrue()
+  expect(memory.stage(50000,policy,meter.warmPrefix)).toBeUndefined()
+  expect(memory.stage(80000,policy,meter.warmPrefix)).toBe("long")
+  expect(memory.stage(62000,contextBudget("small",100000),true)).toBe("duplicates")
+  expect(memory.stage(76000,contextBudget("small",100000),true)).toBe("auto")
+  meter.record({usage:{prompt_tokens:50000,completion_tokens:10}})
+  expect(meter.warmPrefix).toBeFalse()
+  expect(new ContextManager("system").stage(50000,policy,meter.warmPrefix)).toBe("long")
+  meter.record({usage:{prompt_tokens:50000,prompt_cache_hit_tokens:49000}})
+  expect(meter.warmPrefix).toBeFalse()
+})
 
 test("同批次内配对，重复读只折叠相同范围及内容，自动保护最近三批", () => {
   const messages = [...read(large), ...read(large,2), ...read(large+"changed"), ...read(large), ...read(large), ...read(large)]

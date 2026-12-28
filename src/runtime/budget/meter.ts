@@ -32,6 +32,7 @@ export interface Meter {
   prepare(payload: object, signal: AbortSignal): Promise<number | undefined>
   record(data: unknown): RequestUsage | void
   review?: boolean
+  noTools?: boolean
   maxOutput?: number
 }
 
@@ -39,6 +40,7 @@ export class TaskMeter implements Meter {
   // 在窗口和模型上限生效前记录任务本身可支付的输出。
   taskAvailable?: number
   private estimatedInput = 0
+  warmPrefix = false
   private readonly stats: Stats
   private readonly base: Limits
   private lastWarning = 0
@@ -133,6 +135,8 @@ export class TaskMeter implements Meter {
 
   record(data: unknown, request?: { price?: Price }) {
     const { usage, estimated, fields, source } = usageOf(data, this.estimatedInput, estimate(JSON.stringify(data) ?? ""))
+    const prompt = usage.input + usage.cacheRead + usage.cacheWrite
+    this.warmPrefix = fields.cacheRead && !estimated && prompt > 0 && usage.cacheRead >= prompt * 0.8
     for (const key of Object.keys(usage) as (keyof Usage)[]) this.stats[key] += usage[key]
     this.stats.estimated ||= estimated
     const price = request ? request.price : this.price

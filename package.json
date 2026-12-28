@@ -1,6 +1,6 @@
 {
   "name": "pomelo-harness",
-  "version": "0.16.2",
+  "version": "0.18.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,6 +8,8 @@
     "start": "bun src/cli.ts",
     "test": "bun test ./tests",
     "eval:repo": "node scripts/repo-lab/run.mjs",
+    "test:java": "bun scripts/java-smoke.ts",
+    "test:java:desktop": "node --experimental-strip-types scripts/desktop/java-integration.mjs",
     "test:cli": "node scripts/cli-test.mjs && node scripts/extensions-cli-test.mjs",
     "typecheck": "tsc --noEmit",
     "demo:offline": "bun src/examples/offline.ts",
@@ -17,7 +19,7 @@
     "build": "electron-vite build",
     "desktop:preview": "electron-vite preview",
     "pack:mac": "install-electron && npm run build && electron-builder --config electron-builder.yml --mac dir --arm64",
-    "test:desktop": "npm run build && node scripts/desktop/desktop-test.mjs && node scripts/desktop/navigation-test.mjs && node scripts/desktop/provider-test.mjs && node scripts/desktop/protocol-test.mjs && node scripts/desktop/stream-test.mjs && node scripts/desktop/cc-test.mjs && node scripts/desktop/log-test.mjs && node scripts/desktop/runtime-test.mjs && node scripts/desktop/context-test.mjs && node scripts/desktop/delivery-test.mjs && node scripts/desktop/turn-test.mjs && node scripts/desktop/extensions-test.mjs",
+    "test:desktop": "npm run build && node scripts/desktop/desktop-test.mjs && node scripts/desktop/navigation-test.mjs && node scripts/desktop/provider-test.mjs && node scripts/desktop/protocol-test.mjs && node scripts/desktop/stream-test.mjs && node scripts/desktop/cc-test.mjs && node scripts/desktop/log-test.mjs && node scripts/desktop/runtime-test.mjs && node scripts/desktop/context-test.mjs && node scripts/desktop/delivery-test.mjs && node scripts/desktop/turn-test.mjs && node scripts/desktop/extensions-test.mjs && node scripts/desktop/java-test.mjs && node scripts/desktop/finish-test.mjs",
     "test:desktop:live": "npm run build && node scripts/desktop/live-desktop.mjs",
     "test:context:live": "npm run build && node scripts/desktop/context-lab/run.mjs",
     "test:context:report": "node scripts/desktop/context-lab/report.mjs",
@@ -25,6 +27,9 @@
   },
   "dependencies": {
     "@vscode/ripgrep": "^1.18.0",
+    "@vscode/tree-sitter-wasm": "0.3.1",
+    "vscode-jsonrpc": "8.2.1",
+    "saxes": "6.0.0",
     "diff": "^10.0.1",
     "node-pty": "^1.1.0",
     "picomatch": "^4.0.7",

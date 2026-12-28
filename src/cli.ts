@@ -1,3 +1,4 @@
+import { javaSettings } from "./tools/project/config"
 import { cliExtensions } from "./cli/extensions"
 import { extensionPrompt } from "./extensions/catalog"
 import { contextBudget, defaults } from "./runtime/context/policy"
@@ -27,6 +28,8 @@ async function main() {
   for (const item of extensions.view.cards) if (item.error) console.error(display(item.name + " · " + item.error))
   if (extensions.servers.size && !allowMcp) console.error("当前权限未启用 MCP 服务")
   const tools = await workspace(root, {
+    java:javaSettings.parse({maven:values.maven,mavenSettings:values["maven-settings"],javaHome:values["java-home"],online:values["maven-online"],
+      jdtlsHome:values["jdtls-home"],jdtlsJavaHome:values["jdtls-java-home"],disableIndex:values["no-code-index"]}),
     web: full || values["allow-web"],
     search: process.env.TAVILY_API_KEY?.trim() ? tavily(process.env.TAVILY_API_KEY.trim()) : undefined,
     write: values.write, shell: values["allow-shell"],
@@ -41,6 +44,8 @@ async function main() {
   let failedChecks = 0
   const checkCommand = values.check
   const session = new Session({
+    autoProject:!values["no-project-preload"],
+    precomputeSummary:values["precompute-summary"] && !!(values["allow-shell"] || full),
     pauseOnError: interactive && values.prompt === undefined,
     context:()=>policy, tools, model, maxSteps, limits, price, concurrency, review: values.review || opts.profile.review,
     continuous:opts.profile.continuous, retryTransient:values["retry-transient"],

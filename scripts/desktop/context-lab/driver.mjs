@@ -194,7 +194,14 @@ export function session(d,fixture,report) {
     } while(before)
     return rows
   }
-  const cmd=(type,opts)=>d.send({type,id,...opts})
+  const cmd=async(type,opts)=>{
+    if(type==="cancel"||type==="steer"){
+      const chat=await state()
+      if(chat.id!==id||!chat.activeTurn)throw Error("没有匹配的测试任务")
+      return d.send({type,id,turnId:chat.activeTurn,...opts})
+    }
+    return d.send({type,id,...opts})
+  }
   async function task(type,body,intervene) {
     const before=await checkpoints()
     const entryStart=(await state()).entries.length

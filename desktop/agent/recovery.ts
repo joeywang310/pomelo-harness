@@ -8,7 +8,7 @@ export function taskReport(chat:Thread,turnId:string) {
   const end = chat.entries.findIndex((e,i)=>i>start && e.type==="user" && e.turnId)
   const entries = chat.entries.slice(start,end<0 ? undefined : end)
   const first = entries[0]
-  const commands = entries.flatMap(e=>e.type==="tool" && ["shell","acceptance","write_stdin"].includes(e.name)
+  const commands = entries.flatMap(e=>e.type==="tool" && ["shell","acceptance","write_stdin","run_tests"].includes(e.name)
     ? [{command:e.label, check:e.name==="acceptance", state:e.skipped ? "已跳过" : e.uncertain || e.state==="active" || /结果未知/.test(e.output)
         ? "结果未知" : e.state==="success" ? "成功" : "未通过或已取消", output:prefix(e.output,1800)}] : [])
   const plan = entries.findLast(e=>e.type==="tool" && e.name==="update_plan" && e.state==="success")
@@ -32,7 +32,8 @@ export function resumeDraft(report:Report) {
     上次检查点:point && {
       阶段:point.phase, 目标与上次复核:point.goals, 验收:point.acceptance, 复核:point.review,
       请求:point.steps, 工具次数:point.tools, Token:point.tokens, 估算美元:point.costUSD,
-      重试:point.retries, 重新规划:point.replans, 近期进展:point.milestones
+      重试:point.retries, 重新规划:point.replans, 近期进展:point.milestones,
+      历史证据:point.evidence
     },
     上次计划:report.plan,
     文件复查:report.files.map(f=>[f.path,f.state]),

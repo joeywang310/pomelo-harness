@@ -34,7 +34,7 @@ export type ToolCall = NonNullable<Reply["tool_calls"]>[number]
 export type Lane = "read" | "search" | "network" | "exclusive"
 
 // 后台命令启动后可能晚于工具返回才退出。完成度检查只持有状态引用，不保留日志或进程句柄。
-export type CommandState = Readonly<{ command: string; status: string; verification?: boolean; id?: string }>
+export type CommandState = Readonly<{ command: string; status: string; verification?: boolean; id?: string; missingRunner?: boolean; build?:import("../runtime/evidence").Observation }>
 export type TrackCommand = (state: CommandState) => void
 
 // 仅供本地去重使用。每次读取单独记录版本，避免并行调用互相覆盖。
@@ -46,7 +46,7 @@ export interface Tool {
   description: string
   // 适配器把 input 转成 JSON Schema 发给模型。run 仍需在本地校验未经信任的参数。
   input: z.ZodObject
-  run(args: unknown, signal: AbortSignal, track?: TrackCommand, read?: TrackRead): Promise<string>
+  run(args: unknown, signal: AbortSignal, track?: TrackCommand, read?: TrackRead, context?: import("../runtime/evidence").ToolContext): Promise<string>
 }
 
 export type Model = (history: readonly Message[], signal: AbortSignal, observe?: ObserveHttp, meter?: Meter, delta?: Delta) => Promise<Reply>
@@ -179,7 +179,7 @@ export function chatModel(base: string, model: string, key: string, tools: Map<s
   const response = z.object({ choices: z.array(z.object({ finish_reason: z.string(), message: assistant })).min(1) })
   return async (messages, signal, observe, meter, delta) => {
     const headers: Record<string, string> = key ? { Authorization: "Bearer " + key } : {}
-    const data = await postModel(url, headers, { model, messages, tools: meter?.review || !definitions.length ? undefined : definitions }, signal, http, observe, meter, "openai", delta)
+    const data = await postModel(url, headers, { model, messages, tools: meter?.review || meter?.noTools || !definitions.length ? undefined : definitions }, signal, http, observe, meter, "openai", delta)
     const parsed = response.safeParse(data)
     if (!parsed.success) throw Error("模型返回格式异常，请检查是否支持 OpenAI Chat Completions。")
     const { finish_reason, message: reply } = parsed.data.choices[0]

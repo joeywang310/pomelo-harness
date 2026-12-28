@@ -6,7 +6,7 @@ const fingerprint = (data:unknown) => createHash("sha256").update(JSON.stringify
   return Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]]))
 })).digest("hex")
 
-const reads = new Set(["read_file","list_dir","grep","glob","git_status","git_diff","read_tool_output","web_fetch","web_search","mcp_list_tools","load_skill"])
+const reads = new Set(["project_info","review_context","code_nav","diagnostics","repo_map","test_results","Read","read_file","list_dir","grep","glob","git_status","git_diff","read_tool_output","web_fetch","web_search","mcp_list_tools","load_skill"])
 const writes = new Set(["edit_file","write_file","apply_patch"])
 
 // 只保留摘要。授权拒绝在本任务内一直有效，进展和用户插话只清除重复计数。

@@ -1,6 +1,7 @@
+import { buildResult, mavenScope } from "./targets"
+import { buildConflict, missingTestRunner, UnconfirmedBuild } from "./verification"
 import { spawn } from "node:child_process"
-import { existsSync } from "node:fs"
-import { delimiter, relative, resolve } from "node:path"
+import { delimiter, relative } from "node:path"
 import { z } from "zod"
 import type { ToolSet } from "../registry"
 import { backgroundTools } from "./background"
@@ -8,14 +9,6 @@ import { environment, killGroup } from "./child"
 import type { Paths } from "../files/paths"
 import { CommandOutput } from "./output"
 import { authorize, captureLimit, MissingTestRunner, path, tool } from "../shared"
-
-// 只识别直接启动的单条测试命令。程序自行返回 127、复合命令和输出中的错误文案都不是缺少运行器的证据。
-function missingTestRunner(command: string, cwd: string) {
-  const simple = /^([a-zA-Z][a-zA-Z0-9_.-]*)(?:[ \t]+[a-zA-Z0-9_./=,:@+-]+)*$/.exec(command.trim())
-  if (!simple || !/(?:^|\s)(?:test|check|verify|pytest|vitest|jest|mocha|rspec)(?:\s|$)/.test(command.trim())) return false
-  const path = environment().PATH
-  return !!path && !path.split(delimiter).some(dir => existsSync(resolve(cwd,dir,simple[1])))
-}
 
 interface RunOptions {
   cwd: string
@@ -25,6 +18,9 @@ interface RunOptions {
   stdout?: (chunk: string) => boolean
   accept?: number[]
   maxOutput?: number
+  javaHome?: string
+  observe?: (channel:"stdout"|"stderr",chunk:string)=>void
+  onExit?: (code:number|null,signal:NodeJS.Signals|null)=>void
 }
 
 /**
@@ -39,7 +35,9 @@ export function run(file: string, args: string[], options: RunOptions): Promise<
     // 只传入运行命令所需的部分环境变量，避免直接继承模型密钥。子进程仍有用户的文件权限。
     const child = spawn(file, args, {
       cwd, detached: grouped, stdio: ["ignore", "pipe", "pipe"],
-      env: environment()
+      shell:false, env: { ...environment(), ...(options.javaHome ? {
+        JAVA_HOME:options.javaHome, PATH:options.javaHome+"/bin"+delimiter+(environment().PATH ?? "")
+      }:{}) }
     })
     const output = new CommandOutput(options.maxOutput ?? 14_000)
     let stopped = false
@@ -68,11 +66,12 @@ export function run(file: string, args: string[], options: RunOptions): Promise<
     child.stdout.on("data", (s: string) => {
       if (stopped) return
       try {
+        options.observe?.("stdout",s)
         if (!options.stdout) append(s)
         else if (!options.stdout(s)) stop()
       } catch (error) { stop(error) }
     })
-    child.stderr.on("data", append)
+    child.stderr.on("data", (s:string)=>{ options.observe?.("stderr",s); append(s) })
     child.once("error", error => { failure = error })
     // 等 close 再结算，确保进程结束前写到管道里的最后一段输出也已处理。
     child.once("close", (code, sig) => {
@@ -80,6 +79,7 @@ export function run(file: string, args: string[], options: RunOptions): Promise<
       clearTimeout(timer)
       clearTimeout(force)
       if (stopped && grouped) kill("SIGKILL")
+      options.onExit?.(code,sig)
       if (failure) reject(failure)
       else if (stopped || (code !== null && accept.includes(code))) resolve(output.value())
       else if (code === 127 && file === "/bin/sh" && args[0] === "-c" && missingTestRunner(args[1], cwd)) {
@@ -89,8 +89,11 @@ export function run(file: string, args: string[], options: RunOptions): Promise<
   })
 }
 
-export function shell(command: string, cwd: string, signal: AbortSignal, timeout = 60_000, maxOutput = 14_000) {
-  return run("/bin/sh", ["-c", command], { cwd, signal, timeout, maxOutput })
+export async function shell(command: string, cwd: string, signal: AbortSignal, timeout = 60_000, maxOutput = 14_000) {
+  const output=await run("/bin/sh", ["-c", command], { cwd, signal, timeout, maxOutput })
+  const conflict=buildConflict(command,output)
+  if (conflict) throw new UnconfirmedBuild(conflict,output)
+  return output
 }
 
 export function processTools(tools: ToolSet, fs: Paths) {
@@ -98,19 +101,28 @@ export function processTools(tools: ToolSet, fs: Paths) {
   if (policy.shell || policy.approve) {
     const start = backgroundTools(tools, cwd, policy)
     tools.set("shell", tool(
-      "Run /bin/sh in the project. Foreground timeout 60s (max 300s). Use background for servers or stdin (default 30 min, max 24h), tty for interactive terminals. Set verification=true on background tests/builds that must exit successfully before delivery. Read status via process_output.",
+      "Run /bin/sh in the project. Foreground timeout 60s (max 300s). Use background for servers or stdin (default 30 min, max 24h), tty for interactive terminals. Foreground calls already wait for exit. Set verification=true on background tests/builds that must finish before delivery. Read status via process_output.",
       z.strictObject({
         command: z.string().min(1).max(32000), timeout_ms: z.int().min(100).max(86_400_000).optional(),
         background: z.boolean().optional(), verification: z.boolean().optional(), tty: z.boolean().optional(), yield_ms: z.int().min(0).max(10000).optional()
       }),
-      async ({ command, timeout_ms, background = false, verification = false, tty = false, yield_ms = 250 }, signal, track) => {
-        if (verification && !background) throw Error("verification requires background: true")
+      async ({ command, timeout_ms, background = false, verification = false, tty = false, yield_ms = 250 }, signal, track, _read, context) => {
         if (tty && !background) throw Error("tty requires background: true")
         const timeout = timeout_ms ?? (background ? 1_800_000 : 60_000)
         if (!background && timeout > 300_000) throw Error("Foreground timeout exceeds 300s")
         if (!policy.shell) await authorize(policy, { action: "shell", target: cwd, command, timeout, background, tty }, signal)
-        if (background) return start(command, timeout, tty, yield_ms, verification, signal, track)
-        return await shell(command, cwd, signal, timeout, captureLimit) || "(exit 0, no output)"
+        const scope=!tty && tools.buildSnapshot && mavenScope(command,cwd)
+        const build=scope ? buildResult(scope,await tools.buildSnapshot!(signal).catch(()=>undefined)) : undefined
+        signal.throwIfAborted()
+        if (background) return start(command, timeout, tty, yield_ms, verification, signal, track, build)
+        try {
+          const output=await shell(command, cwd, signal, timeout, captureLimit)
+          if (build) context?.observe(build("exit 0",output))
+          return output || "(exit 0, no output)"
+        } catch (error) {
+          if (build && error instanceof Error) context?.observe(build(error.message.split("\n")[0],error.message))
+          throw error
+        }
       }))
   }
 

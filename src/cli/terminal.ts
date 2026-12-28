@@ -15,6 +15,7 @@ export function display(value: string) {
 export function terminal() {
   let pending: ((line: string) => void) | undefined
   let plan = ""
+  let steps = 0, peak = 0, toolTurns = 0, lastToolStep = 0, returned = 0
 
   function question(text: string, signal: AbortSignal) {
     signal.throwIfAborted()
@@ -61,28 +62,42 @@ export function terminal() {
       case "usage": {
         const s = event.stats
         const cost = s.costUSD === undefined ? "费用未知" : "约 $" + s.costUSD.toFixed(6)
-        console.error("  ·", s.estimated ? "估算" : "累计", s.total, "Tokens ·", s.toolCalls, "次工具 ·", cost, s.warning ?? "")
+        console.error("  ·", s.estimated ? "估算" : "累计", s.total, "Tokens ·", s.toolCalls, "次工具 ·", s.cacheRead ? "输入缓存命中 "+(100*s.cacheRead/(s.input+s.cacheRead+s.cacheWrite)).toFixed(1)+"% ·" : "", cost, s.warning ?? "")
         break
       }
       case "verifying": console.error("等待后台验证退出", event.count); break
       case "step":
-        if (event.number === 1) plan = ""
+        if (event.number === 1) {
+          plan = ""
+          peak = toolTurns = lastToolStep = returned = 0
+        }
+        steps = event.number
         console.error("Step", event.number)
         break
       case "call": {
+        if (event.executed) {
+          peak = Math.max(peak, event.parallel ?? 1)
+          if (steps !== lastToolStep) {
+            toolTurns++
+            lastToolStep = steps
+          }
+        }
         // 这里只展示用于定位调用的参数，避免把整份待写文件重复打印到进度区。
         const args = event.args as Record<string, unknown> | null
-        const details = [args?.server, args?.tool, args?.skill, args?.pattern, args?.path, args?.command, args?.url, args?.query, args?.process_id].filter(s => typeof s === "string")
+        const details = [args?.server, args?.tool, args?.skill, args?.goal, args?.module, args?.test, args?.runId, args?.pattern, args?.path, args?.command, args?.url, args?.query, args?.process_id].filter(s => typeof s === "string")
         const lastCall = event.name + (details.length ? " " + clip(details.join(" · "), 180) : "")
         console.error("  →", display(lastCall))
         break
       }
       case "tool":
-        if (!event.ok) console.error("  ✗", display(clip(event.output, 700)))
+        returned += event.sentTokens ?? 0
+        if (event.name==="test_results" && event.observation?.status!=="passed" && event.ok)
+          console.error("  ·",display(clip(event.output,700)))
+        else if (!event.ok) console.error("  ✗", display(clip(event.output, 700)))
         else if (event.name === "update_plan") {
           plan = display(event.output)
           console.error(plan)
-        } else if (["git_status", "shell", "write_file", "edit_file", "apply_patch", "process_list", "process_output"].includes(event.name)) {
+        } else if (["run_tests", "test_results", "git_status", "shell", "write_file", "edit_file", "apply_patch", "process_list", "process_output"].includes(event.name)) {
           console.error("  ✓", display(clip(event.output.trim(), 600)))
         } else console.error("  ✓", event.name)
         break
@@ -91,7 +106,10 @@ export function terminal() {
       case "commentary":
       case "notice": console.error(display(event.text)); break
       case "retry": console.error("验收未通过", display(clip(event.reason, 800))); break
-      case "done": console.log(display(event.answer)); break
+      case "done":
+        if (toolTurns) console.error("模型请求", steps, "· 调用工具的轮次", toolTurns, "· 峰值并行", peak, "· 工具返回约", returned, "Token（不含预读）")
+        console.log(display(event.answer))
+        break
     }
   }
 

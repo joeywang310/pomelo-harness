@@ -157,7 +157,7 @@ export class RunLog {
       const o = args as Record<string, unknown> | null
       const note = String(o?.path ?? o?.command ?? o?.pattern ?? o?.question ?? o?.url ?? o?.query ?? o?.process_id ?? o?.server ?? o?.skill ?? callId ?? "")
       this.tools.set(callId, this.begin(callId ? "tool" : "check", callId ? name : "任务验收", note,
-        this.encode({ callId, name, arguments: args }), { lane: event.lane, queueMs: event.queueMs,
+        this.encode({ callId, name, requestedName:event.requestedName, arguments: args }), { lane: event.lane, queueMs: event.queueMs,
           parallel: event.parallel, groupParallel: event.groupParallel, executed: event.executed, position: event.position }))
     }
     if (event.type === "tool") {

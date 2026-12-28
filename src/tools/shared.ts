@@ -6,9 +6,9 @@ import type { Tool, TrackCommand, TrackRead } from "../providers/model"
 // 只有 input.parse 成功后，具体工具才会收到已校验且有类型的参数。
 export function tool<S extends z.ZodObject>(
   description: string, input: S,
-  run: (args: z.infer<S>, signal: AbortSignal, track?: TrackCommand, read?: TrackRead) => Promise<string>
+  run: (args: z.infer<S>, signal: AbortSignal, track?: TrackCommand, read?: TrackRead, context?: import("../runtime/evidence").ToolContext) => Promise<string>
 ): Tool {
-  return { description, input, run: (args, signal, track, read) => run(input.parse(args), signal, track, read) }
+  return { description, input, run: (args, signal, track, read, context) => run(input.parse(args), signal, track, read, context) }
 }
 
 export const path = z.string().min(1).max(4096)
@@ -49,6 +49,7 @@ export interface FileChange {
 }
 
 export interface Policy {
+  java?: import("./project/config").JavaSettings
   // 只在审批通过后记录。写前持久化意图，落盘和校验完成后才确认版本。
   journal?: (changes: FileChange[]) => (versions: Map<string,string>) => void
   onProcesses?: (running: { id: string; command: string; tty: boolean }[]) => void

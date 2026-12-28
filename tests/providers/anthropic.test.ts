@@ -50,6 +50,7 @@ test("preserves signed blocks, returns grouped results and flags errors", async 
     const messages = requests[1].body.messages
     expect(messages[1].content).toEqual(blocks)
     expect(messages[2].role).toBe("user")
+    expect(messages[2].content[1].content).toContain("[Runtime] Diagnose")
     expect(messages[2].content).toMatchObject([
       { type: "tool_result", tool_use_id: "a", is_error: false },
       { type: "tool_result", tool_use_id: "b", is_error: true }

@@ -1,6 +1,7 @@
 import { catalog, extensionPrompt } from "../../src/extensions/catalog"
 import { attachExtensions, type Policy } from "../../src/tools"
 import type { Library } from "./library"
+import { safeExcerpt } from "../../src/runtime/evidence"
 import { reasons } from "../../src/runtime/context/summary"
 import { previousTurns, titleOf } from "./history"
 import { estimate } from "../../src/runtime/output/estimate"
@@ -112,10 +113,12 @@ export class Agent {
           approve: async (request, signal) => await this.wait(request, signal) === true,
           ask: async (question, signal) => String(await this.wait({ action: "ask", question }, signal))
         }
+        policy.java = this.preset.javaProjects?.find(p=>p.root===c.root)
         if (this.tools) await attachExtensions(this.tools,c.root,policy,extensions)
         const tools = this.tools ??= await workspace(c.root,policy,extensions)
         const { model } = await connect(tools, selected, this.source)
         this.session = new Session({
+          autoProject:!policy.java?.disablePreload,
           decisions: () => c.entries.flatMap(e=>e.type==="user" && e.turnId && e.decision && !e.excluded ? [e.decision] : []),
           context: () => this.library.contexts.budget(c.providerId ?? "@local", chosen),
           seed: this.library.contexts.seed(c.id),
@@ -317,7 +320,7 @@ export class Agent {
       // 项目内只显示相对路径，让人一眼看到文件名。外部绝对路径保留完整上下文。
       const raw = typeof args?.path === "string" ? args.path : ""
       const path = raw === c.root ? "." : raw.startsWith(c.root + "/") ? raw.slice(c.root.length + 1) : raw
-      const label = [args?.server, args?.tool, args?.skill, args?.pattern, path, args?.command, args?.question, args?.url, args?.query, args?.process_id]
+      const label = [args?.server, args?.tool, args?.skill, args?.goal, args?.module, args?.test, args?.runId, args?.pattern, path, args?.command, args?.question, args?.url, args?.query, args?.process_id]
         .filter(v => typeof v === "string" && v.length).join(" · ")
       const item = { type: "tool", name: event.name, state: "active", uncertain: args?.background===true || undefined,
         label: clip(label, event.name==="acceptance" ? 4096 : 500), output: "" } as const
@@ -329,12 +332,16 @@ export class Agent {
       if (!item) return
       if (event.skipped) item.skipped = true
       if (event.cancelled || this.stopped) item.uncertain = true
+      if (event.observation && !item.uncertain && event.name!=="read_file") {
+        const {status,summary,runId}=event.observation
+        item.observation={status,summary:safeExcerpt(summary),runId}
+      }
       item.output = event.output
       item.state = event.ok ? "success" : "error"
       if (event.ok && event.name === "update_plan") c.plan = event.output
       this.active.delete(event.callId)
     }
-    if (event.type === "notice") c.entries.push({ type: "warning", text: event.text })
+    if (event.type === "notice") c.entries.push({ type: "warning", text:event.stage?.report??event.text, draft:event.stage?.draft })
     if (event.type === "done") {
       c.entries.push({ type: "assistant", text: event.answer })
       if (c.context) c.context.tokens += estimate(JSON.stringify({role:"assistant",content:event.answer}))

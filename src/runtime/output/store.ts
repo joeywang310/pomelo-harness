@@ -1,3 +1,4 @@
+import { take } from "./render"
 import { splitsPair } from "../../text"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
@@ -40,12 +41,13 @@ export class OutputStore {
   }
 
   readonly reader = tool(
-    "Read retained output by output_id. offset is a zero-based character index. Optional literal pattern finds the next match with surrounding text. Follow next_offset.",
+    "Read retained output by output_id. offset is a zero-based UTF-16 index. limit is capped at 8000 UTF-16 units. Optional literal pattern finds the next match with surrounding text. Follow next_offset.",
     z.strictObject({
       output_id: z.string().uuid(), offset: z.int().nonnegative().optional(),
-      limit: z.int().min(1).max(8000).optional(), pattern: z.string().min(1).max(500).optional()
+      limit: z.int().min(1).optional(), pattern: z.string().min(1).max(500).optional()
     }),
-    async ({ output_id, offset = 0, limit = 3000, pattern }) => {
+    async ({ output_id, offset = 0, limit:requested = 3000, pattern }, _signal, _track, _read, context) => {
+      const limit = Math.min(requested,8000)
       const text = this.values.get(output_id)?.value
       if (text === undefined) throw Error("Output expired or unknown in this session.")
       if (offset > text.length) throw Error("Offset exceeds " + text.length)
@@ -56,8 +58,15 @@ export class OutputStore {
       if (splitsPair(text, start)) start--
       // 即使 limit 比匹配串短，也要完整返回命中内容。前置上下文不能挤掉匹配串的结尾。
       let end = Math.min(text.length, Math.max(start + limit, match + (pattern?.length ?? 0)))
-      if (splitsPair(text, end)) end++
-      return "[offset=" + start + " total=" + text.length +
+      if (splitsPair(text, end)) end+=end-start===1 || pattern && end===match+pattern.length ? 1 : -1
+      if (context) {
+        const budget=Math.max(2,context.tokens-38)
+        if (pattern && take(text.slice(start,end),budget).length<match-start+pattern.length) start=match
+        const page=take(text.slice(start,end),budget)
+        if (pattern && page.length<pattern.length) throw Error("Pattern exceeds batch allowance. Use a shorter pattern or request separately.")
+        end=start+page.length
+      }
+      return (requested>8000 ? "[limit capped at 8000 UTF-16 units] " : "")+"[offset=" + start + " total=" + text.length +
         (end < text.length ? " next_offset=" + end : "") + "]\n" + text.slice(start, end)
     })
 }

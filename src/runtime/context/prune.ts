@@ -7,11 +7,21 @@ export interface Turn {
   messages: Message[]
   prompts?: string[]
 }
-export type PruneMode = "duplicates" | "auto" | "manual"
+export type PruneMode = "duplicates" | "auto" | "manual" | "long"
 export interface Pruned { count: number; saved: number }
 
-const foldable = new Set(["read_file", "list_dir", "glob", "grep", "git_diff", "git_status", "web_fetch", "web_search",
+const foldable = new Set(["project_info","review_context","code_nav","diagnostics","repo_map","test_results","Read","read_file","list_dir", "glob", "grep", "git_diff", "git_status", "web_fetch", "web_search",
   "mcp_list_tools", "mcp_call", "load_skill", "shell", "process_output", "process_list", "read_tool_output"])
+const readsOnly=new Set(["read_file","Read","repo_map","code_nav","list_dir","glob","grep","git_diff","git_status"])
+function earlyRead(name:string,args:string) {
+  if (name!=="shell") return readsOnly.has(name)
+  try {
+    const {command,background,verification}=JSON.parse(args)
+    return typeof command==="string" && !background && !verification &&
+      /^(?:cat|head|tail|ls|grep|rg|wc)\s/.test(command) &&
+      !/[;&|\n<>$`()]/.test(command) && !/--(?:pre|hostname-bin)\b/.test(command)
+  } catch {return false}
+}
 const outputRef = /read_tool_output output_id=([a-f0-9-]{36})/
 const folded = new WeakSet<Message>()
 const readIdentities = new WeakMap<Message, string>()
@@ -41,13 +51,20 @@ export function pruneTools(turns: Turn[], mode: PruneMode, store?: OutputStore, 
       if (message.role !== "tool" || folded.has(message)) continue
       const call = calls.get(message.tool_call_id)
       if (!call || !foldable.has(call.name)) continue
+      if (mode==="long" && !earlyRead(call.name,call.arguments)) continue
       const { ok, output } = JSON.parse(message.content)
       if (ok && typeof output === "string") rows.push({ owner:id, messages, index, batch, name: call.name, args: call.arguments, output })
     }
   }
+  // 大窗口只处理成功的只读工具。批次保护之外按 Token 保留最近的检索内容。
+  // 12k 对应两批满额并行输出；达不到相同量级的净收益时不改写前缀。
+  if (mode==="long" && (batch<12 || rows.reduce((total,row)=>total+estimate(row.output),0)<32000))
+    return {count:0,saved:0}
   const reads = new Set<string>()
-  const protect = mode === "manual" ? 1 : 3
+  const protect = mode === "manual" ? 1 : mode==="long" ? 4 : 3
   const result = { count: 0, saved: 0 }
+  let recentTokens = 0
+  const pending: Array<() => void> = []
   for (const row of rows.reverse()) {
     const { messages, index, name, args, output } = row
     const original = messages[index]
@@ -56,7 +73,9 @@ export function pruneTools(turns: Turn[], mode: PruneMode, store?: OutputStore, 
     const fingerprint = name === "read_file" && !output.includes("[truncated ") && JSON.stringify([readIdentities.get(original) ?? args, output])
     const repeat = fingerprint && reads.has(fingerprint)
     if (fingerprint) reads.add(fingerprint)
-    if (row.batch > batch - protect) continue
+    const recent = mode === "long" && recentTokens < 12_000
+    recentTokens += estimate(output)
+    if (recent || row.batch > batch - protect) continue
     if (!repeat && (mode === "duplicates" || estimate(output) < 460)) continue
     const prior = output.match(outputRef)?.[1]
     const retained = prior && store?.has(prior) ? prior : undefined
@@ -67,17 +86,18 @@ export function pruneTools(turns: Turn[], mode: PruneMode, store?: OutputStore, 
     }
     const before = estimate(original.content)
     // 预览不能写入存储或挤掉已有的结果。
-    const projected = shorten(store ? "00000000-0000-0000-0000-000000000000" : undefined)
+    const projected = shorten(retained ?? (store ? "00000000-0000-0000-0000-000000000000" : undefined))
     if (before <= estimate(projected)) continue
-    let content = projected
-    if (!preview) {
-      if (!repeat) content = shorten(retained ?? store?.put(output,row.owner))
+    if (!preview) pending.push(() => {
+      const content = repeat ? projected : shorten(retained ?? store?.put(output,row.owner))
       const reduced = { ...original, content }
       folded.add(reduced)
       messages[index] = reduced
-    }
+    })
     result.count++
-    result.saved += before - estimate(content)
+    result.saved += before - estimate(projected)
   }
+  if (mode === "long" && result.saved < 12_000) return { count:0, saved:0 }
+  for (const apply of pending) apply()
   return result
 }

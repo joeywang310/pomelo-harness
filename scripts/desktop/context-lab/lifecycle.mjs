@@ -57,7 +57,7 @@ function move(){
     const two="再次确定，每批改为 927 行，替代全部历史值。仍按前述 JSON 格式回复。"
     const a=await s.ask(query,async({wait,cmd})=>{
       await wait("summary")
-      for(const text of [one,two]) await cmd("send",{text})
+      for(const text of [one,two]) await cmd("steer",{text,replan:false})
     })
     s.check("两条插话均在首个主请求末尾",a.main?.messages.at(-2)?.content===one&&a.main?.messages.at(-1)?.content===two)
     score(s,a.answer,{...f,batch:927})

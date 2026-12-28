@@ -33,6 +33,11 @@ function rates(drafts: Record<string, PriceDraft>) {
 
 export function AgentPreset({ view }: { view: View }) {
   const initial = view.agent
+  const root=view.chat?.root
+  const project=initial.javaProjects?.find(p=>p.root===root)
+  const [java,setJava]=useState({maven:project?.maven ?? "",mavenSettings:project?.mavenSettings ?? "",javaHome:project?.javaHome ?? "",
+    jdtlsHome:project?.jdtlsHome ?? "",jdtlsJavaHome:project?.jdtlsJavaHome ?? "",
+    disablePreload:!!project?.disablePreload,online:!!project?.online,disableIndex:!!project?.disableIndex})
   const [mode, change] = useState(initial.mode)
   const [steps, edit] = useState(String(initial.maxSteps))
   const [parallel, setParallel] = useState(String(initial.concurrency ?? 4))
@@ -63,7 +68,17 @@ export function AgentPreset({ view }: { view: View }) {
       const values = Object.fromEntries(limitFields.filter(([key]) => limits[key]).map(([key]) =>
         [key, Number(limits[key]) * (key === "maxDurationMs" ? 1000 : 1)]))
       if (limits.maxCostUSD && !prices.length) throw Error("请先设置模型单价")
+      const javaProjects=(initial.javaProjects??[]).filter(p=>p.root!==root)
+      if (root && Object.values(java).some(Boolean)) {
+        const {maven,mavenSettings,javaHome,online,disablePreload,disableIndex,jdtlsHome,jdtlsJavaHome}=java
+        const paths=[maven,javaHome,jdtlsHome,jdtlsJavaHome,mavenSettings].map(s=>s.trim())
+        if (paths.some(s=>s && !s.startsWith("/"))) throw Error("请填写 Java 工具的绝对路径")
+        if (!!jdtlsHome.trim()!==!!jdtlsJavaHome.trim()) throw Error("请同时填写 JDT LS 和语言服务 JDK 目录")
+        javaProjects.push({root,mavenSettings:paths[4]||undefined,maven:paths[0]||undefined,javaHome:paths[1]||undefined,
+          jdtlsHome:paths[2]||undefined,jdtlsJavaHome:paths[3]||undefined,online,disablePreload,disableIndex})
+      }
       const agent = {
+        javaProjects: javaProjects.length ? javaProjects : undefined,
         mode, maxSteps: Number(steps), concurrency: Number(parallel) === 4 ? undefined : Number(parallel),
         continuous: continuous || undefined, retryTransient: retry || undefined,
         review: review || undefined, limits: Object.keys(values).length ? values : undefined,
@@ -83,10 +98,11 @@ export function AgentPreset({ view }: { view: View }) {
     </div>
     {mode === "full" && <p className="danger">新会话可直接联网、读写项目内外的文件、执行本机命令和验收。请仅用于可信项目。</p>}
     <h3>执行与验收</h3>
+    <p>多模块开发建议选深入 80 步。最后一次请求用于交付，模型复核需单独勾选。预算不足时保留阶段结果。</p>
     <div className="theme-options">
       {Object.values(profiles).map(p => <button key={p.label} type="button"
-        aria-pressed={Number(steps) === p.maxSteps && continuous === p.continuous && review === p.review}
-        onClick={() => { edit(String(p.maxSteps)); setReview(p.review); setContinuous(p.continuous) }}>
+        aria-pressed={Number(steps) === p.maxSteps && continuous === p.continuous}
+        onClick={() => { edit(String(p.maxSteps)); setContinuous(p.continuous) }}>
         {p.label} · {p.maxSteps} 步</button>)}
     </div>
     {continuous && <p>每 {stageSize} 步确认是否继续，达到最大推理步数后停止。</p>}
@@ -97,7 +113,8 @@ export function AgentPreset({ view }: { view: View }) {
         required type="number" min={1} max={16}/></label>
     </div>
     <label className="choice"><input type="checkbox" checked={review} onChange={e => setReview(e.target.checked)}/>
-      复杂任务交付前让模型复核（额外消耗推理步数和费用）</label>
+      复杂任务交付前让模型复核（可选，额外计费）</label>
+    {review && <p>多个目标、两项以上计划或至少两次工具操作会触发复核。复核期间暂存答复，通过后显示。关闭后仍会检查完成度和指定验收命令。</p>}
     <label className="choice"><input type="checkbox" checked={retry} onChange={e => setRetry(e.target.checked)}/>
       短期限流或服务暂不可用时重试模型请求（每任务最多两次，可能额外计费）</label>
     <h3>每项任务的预算</h3>
@@ -123,6 +140,23 @@ export function AgentPreset({ view }: { view: View }) {
       </div>
       <p>可切换模型逐个填写，保存时一起生效。启用费用上限后，未配置单价的模型会在请求前停止。</p>
     </>}
+    {root && <details>
+      <summary>当前项目 · Java 与 Maven</summary>
+      <p style={{overflowWrap:"anywhere"}}>{root}</p>
+      <p>留空时优先项目 mvnw，再查 PATH 和常用安装目录。构建按 POM 选择本机 JDK，仅影响子进程。Wrapper 和插件可执行项目代码。</p>
+      {([["maven","Maven 可执行文件（如 /opt/maven/bin/mvn）"],["mavenSettings","Maven settings.xml（可选，绝对路径）"],["javaHome","项目编译 JDK 目录"],
+        ["jdtlsHome","JDT LS 安装目录（留空关闭）"],["jdtlsJavaHome","语言服务 JDK 目录"]] as const).map(([key,label])=>
+        <label key={key}>{label}<input className="field" value={java[key]} placeholder="绝对路径"
+          onChange={e=>setJava({...java,[key]:e.target.value})}/></label>)}
+      <label className="choice"><input type="checkbox" checked={java.online}
+        onChange={e=>setJava({...java,online:e.target.checked})}/>允许 Maven 解析远程依赖（默认使用 -o 离线模式）</label>
+      <label className="choice"><input type="checkbox" checked={java.disablePreload || java.disableIndex} disabled={java.disableIndex}
+        onChange={e=>setJava({...java,disablePreload:e.target.checked})}/>关闭 Java 工程自动预读</label>
+      <p>开发任务开始时自动读取工程和代码地图，命中符号时查找引用。摘要会随请求发送给模型，计入工具次数和输入用量。</p>
+      <label className="choice"><input type="checkbox" checked={java.disableIndex}
+        onChange={e=>setJava({...java,disableIndex:e.target.checked})}/>停用代码索引和语言服务</label>
+      <p>仅在可信项目填写 JDT LS。查询会按命令权限启动服务，导入项目可能写入 IDE 元数据。只读模式仅使用语法索引。离线参数不提供系统级网络隔离。</p>
+    </details>}
     <footer className="actions">
       {error && <span role="alert" className="danger">{error}</span>}
       <button className="primary">保存预设</button>

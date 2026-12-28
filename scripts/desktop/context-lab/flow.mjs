@@ -44,7 +44,7 @@ function steer() {
     const text="插话纠正，最终每批改为 807 行，原值作废。仍按刚才要求回复 JSON。"
     const r=await s.ask(query,async({wait,cmd})=>{
       await wait("summary")
-      await cmd("send",{text})
+      await cmd("steer",{text,replan:false})
     })
     s.check("本轮插话进入压缩后的第一次主请求",r.main?.messages.at(-1)?.content===text)
     s.check("摘要不混入刚到的插话",r.summary.length===1&&!r.summary[0].text.includes("807 行"))

@@ -5,7 +5,7 @@ import type { OutputStore } from "./store"
 import { estimate } from "./estimate"
 export { estimate }
 
-function take(text: string, tokens: number, reverse = false) {
+export function take(text: string, tokens: number, reverse = false) {
   let budget = tokens * 3
   let i = reverse ? text.length : 0
   while (reverse ? i > 0 : i < text.length) {

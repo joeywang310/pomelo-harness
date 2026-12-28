@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto"
+import { estimate, take } from "../../runtime/output/render"
 import { splitsPair } from "../../text"
 import { maxSize, stale, version, load, save } from "./storage"
 import { patchTool } from "../patch/apply"
@@ -5,9 +7,9 @@ import { createTwoFilesPatch } from "diff"
 import { z } from "zod"
 import type { ToolSet } from "../registry"
 import type { Paths } from "./paths"
-import { authorize, limit, offset, path, tool } from "../shared"
+import { authorize, offset, path, tool } from "../shared"
 
-function page(text: string, start: number, count: number, numbered: boolean, column: number) {
+function page(text: string, start: number, count: number, numbered: boolean, column: number, snapshot:string, tokens=Infinity) {
   // offset 从第 1 行算。行数和输出长度两个上限谁先达到就停，下一页从未读的行开始。
   const lines = text.split("\n")
   if (lines.at(-1) === "") lines.pop()
@@ -19,21 +21,24 @@ function page(text: string, start: number, count: number, numbered: boolean, col
   if (splitsPair(first, column - 1)) throw Error("Column splits a Unicode character. Use the returned column.")
   lines[start - 1] = first.slice(column - 1)
   let output = ""
+  let room = Math.max(14,tokens-48)
   let index = start - 1
   while (index < lines.length && index < start - 1 + count) {
     const prefix = numbered ? (index + 1) + " | " : ""
-    if (lines[index].length > 12000) {
+    if (lines[index].length > 12000 || estimate(prefix+lines[index]+"\n") > room) {
       if (index > start - 1) break
-      const width = splitsPair(lines[index], 12000) ? 11999 : 12000
-      return prefix + lines[index].slice(0, width) + "\n[truncated line: offset=" + start + " column=" + (column + width) + "]"
+      const cap = splitsPair(lines[index], 12000) ? 11999 : 12000
+      const width = take(lines[index].slice(0,cap),room-estimate(prefix)).length
+      return prefix + lines[index].slice(0, width) + "\n[truncated line: offset=" + start + " column=" + (column + width) + " snapshot="+snapshot+"]"
     }
     const line = prefix + lines[index]
     if (output.length + line.length > 14500) break
+    room -= estimate(line+"\n")
     output += line
     if (index < lines.length - 1 || text.endsWith("\n")) output += "\n"
     index++
   }
-  if (index < lines.length) output += "[more lines: offset=" + (index + 1) + " total=" + lines.length + "]"
+  if (index < lines.length) output += "[more lines: offset=" + (index + 1) + " total=" + lines.length + " snapshot="+snapshot+"]"
   return output
 }
 
@@ -63,13 +68,18 @@ export function fileTools(tools: ToolSet, fs: Paths) {
   const seen = new Map<string, string>()
   tools.onDispose(() => seen.clear())
   tools.set("read_file", tool(
-    "Read UTF-8 text at a relative or absolute path, including literal brackets. offset is a 1-based line number. Follow returned offset and optional 1-based column to page through long lines.",
-    z.strictObject({ path, offset, limit, column: z.int().positive().optional(), line_numbers: z.boolean().optional() }),
-    async ({ path, offset = 1, limit = 300, column = 1, line_numbers = false }, signal, _track, read) => {
+    "Read UTF-8 text at a relative or absolute path, including literal brackets. offset is a 1-based line number. Use grep to locate large-file sections. Read each related block in one call instead of many small overlapping slices. A page holds up to 500 lines within the batch output budget. Follow offset, snapshot and optional 1-based UTF-16 column to continue.",
+    z.strictObject({ path, offset, limit:z.int().positive().optional(), snapshot:z.string().max(32).optional(), column: z.int().positive().optional(), line_numbers: z.boolean().optional() }),
+    async ({ path, offset = 1, limit = 500, column = 1, line_numbers = false, snapshot }, signal, _track, read, context) => {
       const { target: file, info } = await fs.access(path, "read", signal)
       if (!info) throw Error("Not a regular file")
       const text = await load(file, info, signal)
-      const output = page(text, offset, limit, line_numbers, column)
+      const id = createHash("sha256").update(text).digest("hex").slice(0,16)
+      if (snapshot && snapshot!==id) throw Error("stale: file changed. Locate the requested section again.")
+      const hint = limit>500 ? "[limit capped at 500 lines]\n" : ""
+      const output = hint + page(text,offset,Math.min(limit,500),line_numbers,column,id,
+        context && context.tokens-estimate(hint))
+      context?.observe({status:"observed",snapshotId:id,location:path,summary:"读取起点 "+offset+":"+column})
       const stamp = version(info)!
       seen.set(file, stamp)
       read?.(JSON.stringify([file,stamp,offset,limit,column,line_numbers]))

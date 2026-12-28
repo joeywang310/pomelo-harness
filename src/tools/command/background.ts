@@ -1,3 +1,5 @@
+import type { BuildResult } from "./targets"
+import { buildConflict, missingTestRunner } from "./verification"
 import type { TrackCommand } from "../../providers/model"
 import { randomUUID } from "node:crypto"
 import { setTimeout as wait } from "node:timers/promises"
@@ -21,12 +23,12 @@ const yield_ms = z.int().min(0).max(10_000).optional()
 class Job {
   readonly id = randomUUID()
   private channel?: Channel
-  readonly state: { command: string; status: string; verification: boolean; id: string }
+  readonly state: { command: string; status: string; verification: boolean; id: string; missingRunner?: boolean; build?:ReturnType<BuildResult> }
   private output = new RecentText(1_048_576)
   private timeout?: ReturnType<typeof setTimeout>
   private finishStop?: () => void
 
-  constructor(readonly command: string, readonly tty: boolean, private changed: () => void, verification: boolean) {
+  constructor(readonly command: string, readonly tty: boolean, private changed: () => void, verification: boolean, private build?:BuildResult) {
     this.state = { command, status: "running", verification, id:this.id }
   }
   get running() { return this.state.status === "running" }
@@ -37,7 +39,10 @@ class Job {
       close: reason => {
         clearTimeout(this.timeout)
         if (this.running) {
-          this.state.status = reason
+          if (reason==="exit 127" && !this.tty && missingTestRunner(this.command,cwd)) this.state.missingRunner=true
+          const conflict=reason==="exit 0" && buildConflict(this.command,this.output.read())
+          this.state.status = conflict ? conflict.name+" failure despite exit 0" : reason
+          if (this.build) this.state.build=this.build(this.state.status,this.output.read())
           this.changed()
         }
         // 父进程收到 TERM 后可能先于同组的孙进程退出。
@@ -133,11 +138,11 @@ export function backgroundTools(tools: ToolSet, cwd: string, policy: Policy) {
       return JSON.stringify(job.summary())
     }))
 
-  return async (command: string, timeout: number, tty: boolean, delay: number, verification: boolean, signal: AbortSignal, track?: TrackCommand) => {
+  return async (command: string, timeout: number, tty: boolean, delay: number, verification: boolean, signal: AbortSignal, track?: TrackCommand, build?:BuildResult) => {
     signal.throwIfAborted()
     if ([...jobs.values()].filter(job => job.running).length >= 4) throw Error("Stop a background process first (max 4)")
     for (const [id, job] of jobs) if (jobs.size >= 12 && !job.running) jobs.delete(id)
-    const job = new Job(command, tty, changed, verification)
+    const job = new Job(command, tty, changed, verification, build)
     await job.start(cwd, timeout)
     jobs.set(job.id, job)
     track?.(job.state)

@@ -9,6 +9,8 @@ files:
   - out/renderer/**/*
   - package.json
   - "!node_modules/zod/src/**/*"
+  # 只打包本版使用的 Java 语法和 Tree-sitter 运行时。
+  - "!node_modules/@vscode/tree-sitter-wasm/wasm/tree-sitter-!(java).wasm"
   - "!node_modules/**/*.map"
   - "!node_modules/node-pty/{deps,src,third_party,scripts}/**/*"
   - "!node_modules/node-pty/prebuilds/{win32-*,darwin-x64}/**/*"

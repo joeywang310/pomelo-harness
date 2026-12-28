@@ -1,3 +1,6 @@
+import { searchMiss } from "../tools/command/targets"
+import { buildConflict, UnconfirmedBuild } from "../tools/command/verification"
+import type { Observation } from "./evidence"
 import type { ProgressTracker } from "./progress"
 import type { CommandState, Lane, Tool, ToolCall } from "../providers/model"
 import type { Event } from "./session"
@@ -18,6 +21,8 @@ interface Job {
 }
 
 export interface Outcome {
+  observation?:Observation
+  requestedName?:string
   callId: string
   name: string
   args: unknown
@@ -32,17 +37,37 @@ export interface Outcome {
 }
 
 export interface Registry extends Map<string, Tool> {
+  buildSnapshot?: (signal:AbortSignal)=>Promise<string>
+  staleChecks?: (ids:string[],signal:AbortSignal)=>Promise<string[]>
   skillMentions?: (prompt:string) => string[]
   outputs?: OutputStore
   dispose?(): void
 }
 
+// 只认明确的只读别名。保留原始消息及其签名，权限和重复检测使用规范名。
+function canonical(call:ToolCall, tools:Registry) {
+  return call.function.name==="Read" && !tools.has("Read") && tools.has("read_file") ? "read_file" : call.function.name
+}
+
 function prepare(call: ToolCall, tools: Registry): Job {
-  const { name, arguments: raw } = call.function
+  const name = canonical(call,tools)
+  const raw = call.function.arguments
   try {
     const tool = tools.get(name)
     if (!tool) throw Error("Unknown or disabled tool: " + name)
     const args: unknown = JSON.parse(raw)
+    if (name!==call.function.name && (!args || typeof args!=="object" || Array.isArray(args) ||
+      Object.keys(args).some(k=>!["path","offset","limit"].includes(k)) ||
+      !tool.input.safeParse(args).success)) throw Error('Use read_file {"path":"file","offset":1,"limit":300}. offset starts at line 1.')
+    if ((name==="shell" || name==="process_output") && args && typeof args==="object" &&
+        "yield_time_ms" in args && !("yield_ms" in args)) {
+      Object.assign(args,{yield_ms:args.yield_time_ms})
+      Reflect.deleteProperty(args,"yield_time_ms")
+    }
+    if (name==="shell") {
+      const parsed=tool.input.safeParse(args)
+      if (!parsed.success) throw Error(parsed.error.message+(parsed.error.issues.some(i=>i.path[0]==="yield_ms")?" Use yield_ms from 0 to 10000.":""))
+    }
     const lane = typeof tool.lane === "function" ? tool.lane(args) : tool.lane ?? "exclusive"
     return { call, args, tool, lane }
   } catch (error) {
@@ -73,7 +98,7 @@ export async function schedule(calls: ToolCall[], tools: Registry, signal: Abort
   emit?: (event: Event) => void, concurrency = 4, owner?: string, tracker?: ProgressTracker) {
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw Error("Invalid concurrency")
   if (calls.length > 128) throw Error("Too many tool calls in a single response (max 128)")
-  const allowance = Math.min(4000, Math.floor(12000 / calls.length))
+  const allowance = Math.min(4000, Math.floor(6000 / calls.length))
   const results = new Map<ToolCall, Outcome>()
 
   // 同轮调用同时进入队列。排队时间包含并发槽位和独占操作的等待。
@@ -82,7 +107,10 @@ export async function schedule(calls: ToolCall[], tools: Registry, signal: Abort
   let active = 0
   const running = new Map<string, number>()
   async function execute({ call, args, tool, error, lane }: Job) {
-    const { id: callId, function: { name } } = call
+    const callId = call.id
+    const name = canonical(call,tools)
+    const requestedName = call.function.name!==name ? call.function.name : undefined
+    let observation:Observation|undefined
     const blocked = !signal.aborted && tracker?.before(name,args)
     const executed = !!tool && !signal.aborted && !blocked
     const group = lane + ":" + name
@@ -90,7 +118,7 @@ export async function schedule(calls: ToolCall[], tools: Registry, signal: Abort
       active++
       running.set(group,(running.get(group) ?? 0)+1)
     }
-    emit?.({ type: "call", name, args, callId, lane, groupParallel: executed ? running.get(group) : undefined, position: positions.get(call), executed,
+    emit?.({ type: "call", name, requestedName, args, callId, lane, groupParallel: executed ? running.get(group) : undefined, position: positions.get(call), executed,
       queueMs: Math.round(performance.now() - queued), parallel: executed ? active : undefined })
     let ok = true
     let skipped = false, interrupted = false
@@ -102,27 +130,47 @@ export async function schedule(calls: ToolCall[], tools: Registry, signal: Abort
       signal.throwIfAborted()
       if (blocked) throw Error(blocked)
       if (!tool) throw error
-      raw = await tool.run(args, signal, state => { command = state }, id => { readIdentity = id })
+      raw = await tool.run(args, signal, state => { command = state }, id => { readIdentity = id },
+        {tokens:allowance,observe:value=>{observation=value}})
     } catch (e) {
       ok = false
+      if (e instanceof UnconfirmedBuild && !observation) observation={status:"unverified",summary:e.conflict.name+" 日志有错误，退出码不能确认成功。"+clip(e.conflict.detail,360)}
+      if (name==="shell" && e instanceof Error && !(e instanceof ApprovalDenied) && !observation) {
+        const command=(args as {command?:string})?.command
+        if (!(args as {verification?:boolean})?.verification && typeof command==="string" && /^Exit 1\n/.test(e.message) && searchMiss(command,"exit 1"))
+          observation={status:"observed",summary:"搜索无匹配，未作为构建失败"}
+        const diagnostic=typeof command==="string" && buildConflict(command,e.message)
+        if (diagnostic) {
+          const line=e.message.split("\n").findIndex(l=>l.includes(diagnostic.detail))
+          const detail=e.message.split("\n").slice(Math.max(0,line),Math.max(0,line)+3).join(" ")
+          observation={status:"failed",summary:diagnostic.name+" 构建失败 · "+clip(detail || diagnostic.detail,360)}
+        }
+      }
       missingRunner = e instanceof MissingTestRunner
-      refused = e instanceof ApprovalDenied || !tools.has(name)
+      refused = e instanceof ApprovalDenied
       interrupted = signal.reason instanceof Replan
       skipped = !!blocked || (interrupted && !executed)
       raw = blocked || (skipped ? "Skipped before start. Reconsider the new user instruction." :
         interrupted ? "Interrupted by new instruction. Check for partial effects before proceeding." : String(e))
     }
     // 存储有上限。原始命令还在流入时，进程层就要限制累积量，避免海量日志占满内存。
+    if (command?.build) observation=command.build
+    if (observation?.shellBuild && observation.status!=="passed") ok=false
+    if (!observation && command?.status.endsWith("failure despite exit 0")) {
+      observation={status:"unverified",summary:command.status+" · 后台构建未确认通过"}
+      ok=false
+    }
+    if (name==="run_tests" && observation?.status!=="passed") ok=false
     const captured = clip(raw, captureLimit)
     const output = renderOutput(name, captured, allowance, tools.outputs, { owner })
-    const result = { callId, name, args, ok, output, missingRunner, refused, skipped, interrupted, command, readIdentity }
+    const result = { callId, name, requestedName, observation, args, ok, output, missingRunner, refused, skipped, interrupted, command, readIdentity }
     results.set(call, result)
     tracker?.record(result)
     if (executed) {
       active--
       running.set(group,running.get(group)!-1)
     }
-    emit?.({ type: "tool", callId, name, ok, output, refused, skipped, cancelled: signal.aborted && !ok && !skipped,
+    emit?.({ type: "tool", callId, name, ok, output, ...(observation && {observation}), refused, skipped, cancelled: signal.aborted && !ok && !skipped,
       rawChars: executed ? raw.length : undefined, truncated: raw !== output,
       captureClipped: captured !== raw, outputClipped: captured !== output,
       rawTokens: executed ? estimate(raw) : undefined, sentTokens: estimate(output) })

@@ -23,9 +23,18 @@ test("interactive tools include code search, editing, terminal, Git and dialogue
   const tools = await workspace(cwd, { approve: async () => false, ask: async () => "ok" })
   expect([...tools.keys()].sort()).toEqual([
     "apply_patch", "ask_user", "edit_file", "git_diff", "git_status", "glob", "grep", "list_dir",
-    "process_list", "process_output", "process_stop", "read_file", "read_tool_output", "shell",
+    "process_list", "process_output", "process_stop", "project_info", "read_file", "read_tool_output", "review_context", "shell",
     "update_plan", "web_fetch", "write_file", "write_stdin"
   ])
+})
+
+test("grep context merges overlapping windows, pages by row and keeps file boundaries",async()=>{
+  const call=await setup()
+  for(const f of ["a","b"]) await writeFile(join(cwd,f+".java"),"start\nhit\nmiddle\nhit\nend\n")
+  const query={pattern:"hit",context:1}
+  expect(await call("grep",{...query,limit:3})).toBe("a.java:1- start\n  2: hit\n  3- middle\n[more results: offset=4]")
+  expect(await call("grep",{...query,offset:4,limit:4})).toBe("a.java:4: hit\n  5- end\nb.java:1- start\n  2: hit\n[more results: offset=8]")
+  expect(()=>call("grep",{...query,context:9})).toThrow()
 })
 
 test("search respects ignore rules, secret file exclusions, links, glob filters and pagination", async () => {
@@ -49,6 +58,10 @@ test("search respects ignore rules, secret file exclusions, links, glob filters 
   expect(await call("glob", { pattern: "*.ts", offset: 2 })).toBe("src/b.ts")
   expect(await call("grep", { pattern: "pay.now()", literal: true, hidden: true })).toBe("src/[id]/main.ts:3: pay.now()\nsrc/other.js:1: pay.now()")
   expect(await call("grep", { path: "src", pattern: "^pay", ignore_case: true, glob: "*.ts", offset: 2 })).toBe("src/[id]/main.ts:3: pay.now()")
+  const matches={pattern:"pay",path:"src/[id]/main.ts",ignore_case:true}
+  expect(await call("grep", matches)).toBe("src/[id]/main.ts:2: PAY.now()\n  3: pay.now()")
+  expect(await call("grep", {...matches,limit:1})).toEndWith("[more results: offset=2]")
+  expect(await call("grep", {...matches,offset:2})).toBe("src/[id]/main.ts:3: pay.now()")
   expect(await call("grep", { pattern: "absent" })).toBe("No results")
   await expect(call("grep", { pattern: "[" })).rejects.toThrow()
 })

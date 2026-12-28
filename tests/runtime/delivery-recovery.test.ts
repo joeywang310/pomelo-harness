@@ -46,6 +46,9 @@ test("long shell failure references are scoped to the failed command and expire 
   state.observe({...command,ok:true})
   state.observe(command)
   expect(state.inspect()).toContain("command-3")
+  state.observe({...gap,args:{...gap.args,resolved:['"command-3"']}})
+  expect(state.inspect()).not.toContain("command-3")
+  expect(state.inspect()).toContain("file a")
 })
 
 function call(name:string,args:unknown): Reply {
@@ -61,7 +64,8 @@ test("optional verification does not bypass acceptance and evidence stays visibl
   const prompts:string[]=[]
   let checks=0
   await new Session({tools,emit:e=>events.push(e), model:async messages=>{
-    prompts.push(messages[0].content!)
+    expect(messages[0].content).toBe("test")
+    prompts.push(messages.at(-1)!.content!)
     return replies.shift()!
   },check:async()=>++checks===1 ? "regression" : undefined},"test").submit("edit")
   expect(checks).toBe(2)
@@ -77,7 +81,9 @@ test("malformed stop batches are discarded, one repair is metered and earlier wr
   const calls:string[]=[]
   const events:Event[]=[]
   const model=chatModel("https://example.org","test","",tools,async(_,init)=>{
-    calls.push(JSON.parse(String(init.body)).messages[0].content)
+    const {messages}=JSON.parse(String(init.body))
+    expect(messages[0].content).toBe("test")
+    calls.push(messages.at(-1).content)
     return Response.json({choices:[{finish_reason:calls.length===1?"tool_calls":"stop",
       message:calls.length<3?call("write_file",{}):answer}]})
   })
@@ -121,5 +127,33 @@ test("a real command returning 127 and a compound shell failure remain unresolve
     const replies=[call("write_file",{}),call("shell",{command}),call("update_plan",gap.args)]
     const session=new Session({tools,model:async()=>replies.shift() ?? answer},"test")
     await expect(session.submit("edit")).rejects.toThrow("shell ")
+  }
+})
+
+test("separate malformed replies can recover after progress, with at most three repairs per task", async()=>{
+  const tools=await workspace(".")
+  let requests=0,writes=0
+  tools.set("write_file",tool("mock",z.object({}),async()=>{writes++;return "written"}))
+  const model=chatModel("https://example.org","test","",tools,async()=>{
+    requests++
+    // 只有以 tool_calls 正常结束的批次才能执行。
+    return Response.json({choices:[{finish_reason:requests%2 ? "stop":"tool_calls",message:call("write_file",{})}]})
+  })
+  await expect(new Session({tools,model,maxSteps:12},"test").submit("edit")).rejects.toThrow(InvalidStop)
+  expect(requests).toBe(7)
+  expect(writes).toBe(3)
+})
+
+test("a quoted test filter is literal in foreground and background, missing runner always needs disclosure",async()=>{
+  for (const background of [false,true]) {
+    const tools=await workspace(".",{shell:true})
+    tools.set("write_file",tool("mock",z.object({}),async () => "written"))
+    const command="pomelo-missing-runner-017 test ./binding -run 'TestBind|TestShouldBind' -count=1"
+    const replies=[call("write_file",{}),call("shell",{command,background,verification:true}),call("update_plan",gap.args),answer]
+    const events: Event[]=[]
+    await new Session({tools,model:async()=>replies.shift()??answer,emit:e=>events.push(e)},"test").submit("edit")
+    expect(events.at(-1)).toMatchObject({type:"turn_ended",result:{status:"completed",verificationGap:"runner unavailable"}})
+    expect(events.filter(e=>e.type==="tool").find(e=>e.name==="shell")?.output).toContain("127")
+    tools.dispose()
   }
 })

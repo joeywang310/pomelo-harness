@@ -64,7 +64,7 @@ test("相同结果触发一次重判，始终无进展时停止，不能污染�
   let hints = 0
   const session = new Session({tools:toolsFor("read_file",async()=>"same"),emit:e=>events.push(e),
     model:async messages=>{
-      if (messages[0].content?.includes("Change approach")) hints++
+      if (messages.at(-1)?.content?.includes("Change approach")) hints++
       expect(messages.filter(m=>m.role==="user")).toHaveLength(1)
       return call("read_file")
     }},"system")
@@ -95,7 +95,7 @@ test("持续模式 100 次请求，分页读取保留进展，三次确认后在
   let n = 0
   const approved:number[] = []
   const events:Event[] = []
-  const session = new Session({...profiles.continuous,maxSteps:100,tools:toolsFor("read_file",async()=>"same"),
+  const session = new Session({...profiles.continuous,review:true,maxSteps:100,tools:toolsFor("read_file",async()=>"same"),
     extend:async()=>{approved.push(n);return true}, emit:e=>events.push(e),
     model:async(_,__,___,meter)=>{
       n++
@@ -204,7 +204,7 @@ test("读取同一文件的新版本和轮询后台进程不会被当作重复�
 test("第 32 步给出候选回答时，复核先申请下一阶段，拒绝后不会发请求",async()=>{
   for (const allow of [false,true]) {
     let n=0, approvals=0
-    const session=new Session({...profiles.continuous,tools:toolsFor("read_file",async()=>"ok"),
+    const session=new Session({...profiles.continuous,review:true,tools:toolsFor("read_file",async()=>"ok"),
       extend:async()=>{ approvals++; expect(n).toBe(32);return allow },
       model:async(_,__,___,meter)=>{
         n++

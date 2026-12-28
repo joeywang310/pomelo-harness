@@ -182,7 +182,7 @@ try {
   assert.notEqual(current,token)
   await assert.rejects(send("reply",{token,answer:true}),/失效/)
   assert.equal((await view()).pending.token,current)
-  await send("cancel")
+  await send("cancel",{turnId:(await view()).activeTurn})
   await page.waitForFunction(()=>window.view.chat.status==="idle")
   phase="resume"
   await app.close()

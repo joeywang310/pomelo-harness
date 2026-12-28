@@ -1,3 +1,5 @@
+import { focusReview, projectReads, projectData } from "./project"
+import { EvidenceLog } from "./evidence"
 import { TaskGoal, type Goal } from "./goals"
 import { ProgressTracker } from "./progress"
 import { ContextRun } from "./context/run"
@@ -19,9 +21,13 @@ export interface TurnResult {
   review: "none" | "pending" | "passed" | "failed"
   verificationGap?: string
   pendingJobs: number
+  partial?:string
 }
 
 export interface TaskCheckpoint {
+  evidence?: ReturnType<EvidenceLog["snapshot"]>
+  elapsedMs?: number
+  stepLimit?: number
   turnId: string
   goals: Goal[]
   steps: TurnResult["steps"]
@@ -42,6 +48,9 @@ export class TurnRuntime {
   private batch = new AbortController()
   private steering: string[] = []
   private completion = new Completion()
+  private evidence = new EvidenceLog()
+  private partialAnswer = ""
+  private started = performance.now()
   private ended = false
   private goal!: TaskGoal
   private tracker = new ProgressTracker()
@@ -70,8 +79,10 @@ export class TurnRuntime {
 
   steer(text: string, mode: "steer" | "replan") {
     if (this.ended || this.signal.aborted) throw Error("任务已结束或正在停止")
+    this.partialAnswer = ""
     this.steering.push(text)
     this.goal.add(text)
+    this.completion.setIntent(text)
     this.tracker.reset()
     if (mode === "replan") this.batch.abort(new Replan())
   }
@@ -85,6 +96,7 @@ export class TurnRuntime {
     const { steps, acceptance, review } = this.result
     this.options.emit?.({type:"task_checkpoint", checkpoint:{
       turnId:this.id, goals:this.goal.snapshot(), steps:{...steps}, acceptance, review,
+      elapsedMs:Math.round(performance.now()-this.started),evidence:this.evidence.snapshot(),stepLimit:this.options.maxSteps ?? 12,
       phase, milestones:[...this.milestones], tokens:this.tokens, costUSD:this.costUSD, tools:this.tools, replans:this.replans, retries:this.retries
     }})
     if (announce) this.options.emit?.({type:"commentary",text:phase})
@@ -100,7 +112,7 @@ export class TurnRuntime {
       this.result.steps[event.summary ? "summary" : event.review ? "review" : "main"]++
     }
     this.options.emit?.(event)
-    if (event.type === "step") this.save(event.summary ? "压缩上下文" : event.review ? "核对目标与交付证据" : "分析下一步")
+    if (event.type === "step") this.save(event.summary ? "压缩上下文" : event.review ? "正在复核目标与交付证据" : "分析下一步")
     if (event.type === "recovering") {
       this.retries = event.attempt
       this.save("模型服务 HTTP "+event.status+"，"+event.delay/1000+" 秒后重试请求（"+event.attempt+"/2）",true)
@@ -112,6 +124,7 @@ export class TurnRuntime {
   async run(prompt: string) {
     try {
       this.goal = new TaskGoal(prompt)
+      this.completion.setIntent(prompt)
       this.emit({ type:"turn_started", turnId:this.id })
       const answer = await this.loop(prompt)
       this.signal.throwIfAborted()
@@ -119,19 +132,25 @@ export class TurnRuntime {
       this.result.status = "completed"
       const gap = this.completion.verificationGap
       if (gap) this.result.verificationGap = gap
-      this.save(gap ? "已交付，部分验证未执行" : "已完成")
+      this.save(gap ? "已交付，部分验证未执行" : this.completion.hasFindings ? "审查已交付，存在验证问题" : "已完成")
       this.emit({ type:"done", answer })
     } catch (error) {
       this.ended = true
       this.result.status = this.controller.signal.aborted ? "cancelled" : "failed"
       if (this.signal.aborted && !this.controller.signal.aborted) error = Error("任务达到时长上限，已停止执行。")
       this.result.reason = error instanceof Error ? error.message : String(error)
+      if (this.result.status==="failed" && (this.tools || this.result.steps.main || this.result.steps.summary)) {
+        const report=this.evidence.report(this.result,this.tools)
+        this.result.partial = report +
+          (this.partialAnswer ? "\n\n模型阶段答复（未验收）\n"+this.partialAnswer : "")
+        this.emit({type:"notice",text:this.result.partial,stage:this.partialAnswer ? {report,draft:this.partialAnswer} : undefined})
+      }
       this.memory.interrupt(this.id)
       this.options.tools.dispose?.()
       throw error
     } finally {
       this.result.pendingJobs = this.completion.running
-      if (this.result.status!=="completed") this.save(this.result.status==="cancelled" ? "已取消" : "未完成")
+      if (this.result.status!=="completed") this.save(this.result.status==="cancelled" ? "已取消" : this.result.partial ? "已保留阶段结果，待续办" : "未完成")
       this.emit({ type:"turn_ended", result:this.result })
     }
   }
@@ -157,8 +176,46 @@ export class TurnRuntime {
           JSON.stringify({ ok:result.ok, output:result.output }) })
       }
     }
+    const previous=this.memory.turns.at(-2)?.messages.at(-1)
+    const reads=projectReads(prompt,previous?.role==="assistant"?previous.content??"":"",this.options,this.tools)
+    let preloaded=false
+    if (reads.length && !this.steering.length) {
+      this.save("正在识别工程和定位 Java 代码")
+      const operation=AbortSignal.any([signal,this.batch.signal])
+      const load=async (calls:typeof reads)=>{
+        await meter.tools(calls.length,signal)
+        return schedule(calls,tools,operation,emit,this.options.concurrency,id)
+      }
+      const split=reads.some(c=>c.function.name==="review_context") ? reads.findIndex(c=>c.function.name==="repo_map") : -1
+      const results=await load(split>0?reads.splice(0,split):reads)
+      if (split>0 && !operation.aborted && !this.steering.length) {
+        focusReview(reads,results,this.options,this.tools)
+        results.push(...await load(reads))
+      }
+      signal.throwIfAborted()
+      // 参与计费和日志，但宿主的预读不参与模型复杂度判定。
+      for (const result of results) this.evidence.observe(result,0)
+      if (!operation.aborted) {
+        history.push({role:"user",content:projectData(results)})
+        preloaded=results.some(r=>r.ok)
+      }
+    }
     const ceiling = this.options.maxSteps ?? 12
-    const invocation = { ...this.options, emit, maxSteps:this.options.continuous ? Math.min(stageSize,ceiling) : ceiling }
+    const projectGuidance = tools.has("run_tests") ? [
+      preloaded ? "Use the read-only project excerpts already supplied. Request missing details only. For code_nav check candidates in source." :
+      "Maven project. First batch: project_info and review_context (include path for a design doc). Use section to jump to acceptance criteria.",
+      "For Java implementation, start with a narrow grep over *.java using domain terms and context. Prefer grep and read_file over serial shell searches and dumps. Read design docs only for specific gaps or when requested. Stop exploring once the owner, callers and tests are clear.",
+      tools.has("code_nav") ? "Consult repo_map and code_nav for missing Java symbols. Syntax candidates are not proof. diagnostics checks changed paths." : "",
+      'For compilation/testing use run_tests instead of shell. Select related tests up front and run them together once per change in the SAME module: {"goal":"test","module":"module-dir","test":"FirstTest,SecondTest#method"}. It includes -am and handles upstream modules with no matching tests. Use test_results with runId for logs.',
+      "Check affected downstream modules. Never change POMs just to select a test. Report exit code and actual executed count. If project_info shows no runner, do not probe the entire disk. Use feasible local alternatives and disclose the gap. For review-only, a failed build is a finding. Finish the review and mark review steps completed."
+    ].filter(Boolean).join("\n") : undefined
+    // 保留供应商的流式传输，待验收或复核的候选只在通过后发布一次。
+    const delta=this.options.delta
+    const invocation = { ...this.options, emit, projectGuidance,
+      delta:delta && ((chunk:string)=>{
+        if (!needsReview() && this.result.acceptance==="none" && !completion.verifying && !completion.requiresCheck)
+          delta(chunk)
+      }), hardCeiling:ceiling, maxSteps:this.options.continuous ? Math.min(stageSize,ceiling) : ceiling }
     const run = new ContextRun(this.memory,invocation,meter,signal,()=>{
       if (this.steering.length) run.reminder = undefined
       if (this.batch.signal.aborted) this.batch = new AbortController()
@@ -178,20 +235,23 @@ export class TurnRuntime {
     const nextStage = async () => {
       const next = Math.min(ceiling,invocation.maxSteps+stageSize)
       this.save("等待确认下一阶段预算",true)
-      const question = "本任务累计已用 "+invocation.maxSteps+" 步，已申请 "+this.tools+" 次工具调用。继续至 "+next+" 步（总上限 "+ceiling+" 步）？"
+      const question = [this.evidence.describe(),"本任务累计已用 "+invocation.maxSteps+" 步，已申请 "+this.tools+" 次工具调用。继续至 "+next+" 步（总上限 "+ceiling+" 步）？"].filter(Boolean).join("\n")
       if (!extend || !await extend(question,signal)) throw Error("未获下一阶段预算授权，任务已停止。")
       signal.throwIfAborted()
       invocation.maxSteps = next
     }
 
-    let auditedEdit = false
+    let auditedEdit = false, warned = false
     while (true) {
       if (this.result.acceptance === "passed") this.result.acceptance = "pending"
       if (!run.remaining && invocation.maxSteps < ceiling) await nextStage()
+      if (!warned && run.remaining<=Math.ceil(ceiling/4) && invocation.maxSteps===ceiling && ceiling>=4) {
+        warned=true
+        this.save("剩余 "+run.remaining+" 步，优先验证和交付",true)
+      }
       if (needsReview()) {
         this.result.review = "pending"
-        if (run.remaining < 2 && invocation.maxSteps === ceiling) throw Error("Step budget exhausted: 额度不足，尚未执行模型复核。")
-        if (run.remaining === 2 && invocation.maxSteps === ceiling) history.push({ role:"user", content:"[Runtime] Last main request. One step reserved for review. Report unresolved work accurately." })
+        if (run.remaining < 2 && invocation.maxSteps === ceiling) throw Error("Step budget · 额度不足，尚未执行模型复核。")
       }
       const warning = meter.warning()
       if (warning) history.push({ role: "user", content: "[Runtime] " + warning })
@@ -199,15 +259,22 @@ export class TurnRuntime {
       const operation = AbortSignal.any([signal, this.batch.signal])
       const calls = reply.tool_calls
       if (calls?.length) {
+        if (calls.some(c=>c.function.name!=="update_plan")) this.partialAnswer=""
         if (calls.length > 128) throw Error("单轮工具调用超过 128 次，未执行。")
         if (!operation.aborted) {
           try { await meter.tools(calls.length, operation) }
           catch (error) { if (!(error instanceof Replan)) throw error }
         }
         history.push(reply)
-        const results = await schedule(calls, tools, operation, emit, this.options.concurrency, id, this.tracker)
+        const pending = schedule(calls, tools, operation, emit, this.options.concurrency, id, this.tracker)
+        // 有累计用量限制时仍按需串行压缩，防止预请求占用交付预算或触发并发审批。
+        const prepare = invocation.precomputeSummary && !limits?.maxTokens && !limits?.maxCostUSD &&
+          !operation.aborted && calls.length === 1 && calls[0].function.name === "run_tests" && tools.has("run_tests")
+        const summary = prepare ? run.prepareDuringTests(turn) : undefined
+        const results = summary ? await pending.finally(() => summary) : await pending
         for (const result of results) {
           history.push(toolMessage(result))
+          this.evidence.observe(result,this.result.steps.main+this.result.steps.summary+this.result.steps.review)
           completion.observe(result)
         }
         signal.throwIfAborted()
@@ -239,6 +306,13 @@ export class TurnRuntime {
       history.push(reply)
       if (this.steering.length) continue
       const answer = reply.content ?? ""
+      if (/^\s*\[PARTIAL\]/.test(answer)) {
+        this.partialAnswer = answer.replace(/^\s*\[PARTIAL\]\s*/,"")
+        throw Error("任务尚未完成，可核对后继续。")
+      }
+      // 失败仍要交付这一轮的说明。它不进入 done 或已完成问答。
+      this.partialAnswer = answer
+      this.evidence.invalidate(await completion.refresh(tools,signal))
       const missing = completion.inspect()
       if (missing) {
         retry(completion.retry(missing))
@@ -249,6 +323,7 @@ export class TurnRuntime {
         try { await completion.waitForVerification(operation) }
         catch (error) { if (error instanceof Replan) continue; throw error }
         if (this.steering.length) continue
+        this.evidence.invalidate(await completion.refresh(tools,signal))
         const failure = completion.inspect()
         if (failure) { retry(completion.retry(failure)); continue }
       }
@@ -298,6 +373,7 @@ export class TurnRuntime {
         this.result.review = "passed"
       }
       // 验收或模型复核可能持续很久。后台命令若在这段期间失败，候选答案也要退回。
+      if (check || needsReview() || completion.running) this.evidence.invalidate(await completion.refresh(tools,signal))
       const lateFailure = completion.inspect()
       if (lateFailure) {
         retry(completion.retry(lateFailure))

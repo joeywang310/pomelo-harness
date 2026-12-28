@@ -15,13 +15,22 @@ export const help = `Pomelo ${version} · npm start -- [选项]
   --extensions <文件>   从指定 JSON 加载 mcpServers 和 skills 目录
   --cc-switch          只读关联 CC Switch 中 Claude Code、Codex 已启用的 MCP 与技能
                        非交互执行 MCP 需 --full-access，仅使用可信配置
+  --maven <绝对路径>    当前工程 mvn 可执行文件，默认查找 mvnw、PATH 和常用安装目录
+  --maven-settings <绝对路径>  指定本项目使用的 settings.xml
+  --java-home <目录>    仅为当前项目构建指定 JDK
+  --no-project-preload  关闭 Java 工程自动预读，保留手动工具
+  --maven-online       允许 Maven 解析远程依赖，默认离线
+  --jdtls-home <目录>   可信 Java 语言服务安装目录，需命令权限
+  --jdtls-java-home <目录>  语言服务 JDK，独立于业务编译
+  --no-code-index      停用项目代码索引与语言服务
   --profile <模式>     quick 12、standard 32、deep 80、continuous 128（每 32 步确认）
-                       deep 和 continuous 启用复杂任务复核
+                       各档均可单独用 --review 开启模型复核
   --retry-transient    短期限流或服务暂不可用时最多重试两次，可能额外计费
   --max-steps <次数>    每项任务的模型调用上限，默认 32
   --allow-web          免确认访问公网，TAVILY_API_KEY 启用搜索
   --concurrency <次数>  只读工具并发上限，默认 4，范围 1～16
   --context-window <数量>  单次请求上下文窗口，最小 1024 Token
+  --precompute-summary  允许在长上下文 Maven 验证时并行生成一次付费摘要
   --no-auto-compact    禁用自动摘要和溢出重试
   --no-auto-prune      禁用自动折叠旧工具结果
   --max-tokens <数量>   每项任务累计输入和输出 Token 上限
@@ -55,11 +64,14 @@ export function options() {
     "allow-web": { type: "boolean" },
     extensions: { type: "string" },
     "cc-switch": { type: "boolean" },
+    maven: { type:"string" }, "maven-settings":{type:"string"}, "java-home":{type:"string"}, "no-project-preload":{type:"boolean"}, "maven-online":{type:"boolean"},
+    "jdtls-home":{type:"string"}, "jdtls-java-home":{type:"string"}, "no-code-index":{type:"boolean"},
     profile: { type: "string" },
     "retry-transient": { type: "boolean" },
     review: { type: "boolean" },
     concurrency: { type: "string" },
     "context-window": { type: "string" },
+    "precompute-summary": { type: "boolean" },
     "no-auto-compact": { type: "boolean" },
     "no-auto-prune": { type: "boolean" },
     "max-tokens": { type: "string" },
@@ -76,6 +88,7 @@ export function options() {
   const readonly = values["read-only"]
   const full = values["full-access"]
   if (readonly && (full || values.write || values["allow-shell"] || values["allow-web"] || values.check)) throw Error("--read-only 不能与写入、联网或命令选项组合")
+  if (!!values["jdtls-home"]!==!!values["jdtls-java-home"]) throw Error("--jdtls-home 和 --jdtls-java-home 需要同时指定")
   const name = values.profile ?? "standard"
   if (!Object.hasOwn(profiles,name)) throw Error("--profile 需要 quick、standard、deep 或 continuous")
   const profile = profiles[name as keyof typeof profiles]

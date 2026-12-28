@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useLayoutEffect, useEffect, useRef, useState } from "react"
 import * as Menu from "@radix-ui/react-dropdown-menu"
 import { ArrowUp, Square, AtSign, ShieldCheck, ShieldAlert, ChevronDown, FolderSearch, Bug, GitCompare, Check,
   X, LoaderCircle, Terminal, FilePenLine, Eye, ArrowDown, Copy, CircleHelp, ChevronsUpDown, ArrowRight, ListChecks } from "lucide-react"
@@ -13,18 +13,58 @@ import mark from "../../../assets/mark.svg"
 
 function Tool({ item }: { item: Extract<Entry, { type: "tool" }> }) {
   const names: Record<string, string> = { list_dir:"浏览目录", glob:"查找文件", grep:"搜索代码", read_file:"读取文件", write_file:"写入文件",
+    project_info:"识别工程", review_context:"审查变更", run_tests:"构建与测试", test_results:"查看验证结果",
+    repo_map:"代码地图", code_nav:"定位符号", diagnostics:"代码诊断",
     web_fetch:"读取网页", web_search:"搜索网页", apply_patch:"应用补丁", read_tool_output:"读取工具结果",
     process_list:"列出后台进程", process_stop:"停止进程", process_output:"读取进程输出", write_stdin:"发送进程输入",
     edit_file:"编辑文件", shell:"执行命令", git_diff:"查看差异", git_status:"检查工作区",
     mcp_connect:"连接 MCP", mcp_list_tools:"发现 MCP 工具", mcp_call:"调用 MCP", load_skill:"加载技能",
     update_plan:"更新计划", ask_user:"询问", acceptance:"任务验收" }
-  return <details className={"tool " + item.state}>
-    <summary>{item.state === "active" ? <LoaderCircle className="spin"/> : item.state === "success" ? <Check/> : <X/>}
-      <span>{(names[item.name] || item.name) + (item.skipped ? " · 已跳过" : "")}</span><code className="truncate" title={item.label}>{item.label}</code><ChevronDown className="chevron"/>
+  // 读取报告成功和验证通过是不同状态。以运行时的结构化观察展示，不解析工具正文里的成功字样。
+  const fact=item.observation
+  const tag=fact && {passed:"通过",failed:"失败",unverified:"未验证",stale:"已过期",partial:"部分结果",denied:"未授权",observed:""}[fact.status]
+  const partial=fact && ["partial","unverified","stale"].includes(fact.status)
+  const state=fact?.status==="failed"?"error":item.state
+  const caption=[item.label,fact?.summary].filter(Boolean).join(" · ")
+  return <details className={"tool " + state + (partial?" inconclusive":"")}>
+    <summary>{state === "active" ? <LoaderCircle className="spin"/> : partial ? <CircleHelp/> : state === "success" ? <Check/> : <X/>}
+      <span>{names[item.name] || item.name}{item.skipped ? " · 已跳过" : tag ? " · "+tag : ""}</span>
+      <code className="truncate" title={caption}>{caption}</code><ChevronDown className="chevron"/>
     </summary>
+    {fact && <div className="tool-fact">{fact.summary}{fact.runId && <small>运行编号 {fact.runId}</small>}</div>}
     {item.diff && <Patch value={item.diff} batch={item.name === "apply_patch"}/>}
     <pre>{item.output || (item.state === "active" ? "等待执行结果" : "无输出")}</pre>
   </details>
+}
+
+type ToolEntry = Extract<Entry,{type:"tool"}>
+function ToolHistory({tools,elapsed}:{tools:ToolEntry[];elapsed?:number}) {
+  const [expanded,setExpanded]=useState(false)
+  const seconds=Math.floor((elapsed??0)/1000)
+  const duration=seconds===0 ? "不到 1 秒" : seconds<60 ? seconds+" 秒" : Math.floor(seconds/60)+" 分 "+seconds%60+" 秒"
+  const problems=tools.filter(t=>t.state==="error" || ["failed","stale","unverified","denied"].includes(t.observation?.status??"")).length
+  return <details className="tool-history" onToggle={e=>setExpanded(e.currentTarget.open)}>
+    <summary>{elapsed!=null && "用时 "+duration+" · "}{tools.length} 次工具调用{problems>0 && " · "+problems+" 次异常"}<ChevronDown/></summary>
+    {expanded && tools.map((item,i)=><Tool key={i} item={item}/>)}
+  </details>
+}
+
+// 只有有 turnId 的用户消息开启新任务。插话、提示、错误和交付正文始终可见。
+function historyRows({entries,activeTurn,status}:Thread) {
+  type Group={id:string;tools:ToolEntry[];elapsed?:number}
+  const rows=new Map<number,Group>()
+  let group:Group|undefined
+  entries.forEach((item,index)=>{
+    if (item.type==="user" && item.turnId) {
+      group=status!=="idle" && item.turnId===activeTurn ? undefined :
+        {id:item.turnId,tools:[],elapsed:item.checkpoint?.elapsedMs??item.elapsedMs}
+    }
+    if (group && item.type==="tool") {
+      group.tools.push(item)
+      rows.set(index,group)
+    }
+  })
+  return rows
 }
 
 function Approval({ id, root, pending, turnId }: { id: string; root: string; pending: Pending; turnId:string }) {
@@ -186,10 +226,11 @@ export function Chat({ chat }: { chat: Thread }) {
   const { entries, id, status, step } = chat
   const scroller = useRef<HTMLDivElement>(null)
   const [bottom, stick] = useState(true)
-  useEffect(() => {
+  const groups=historyRows(chat)
+  useLayoutEffect(() => {
     const el = scroller.current
     if (el && bottom) el.scrollTop = el.scrollHeight
-  }, [entries, bottom, chat.pending])
+  }, [entries, bottom, chat.pending, chat.streaming, chat.activeTurn])
   const lastTurn = entries.findLast(e=>e.type==="user" && e.turnId)
   const interrupted = status==="idle" && ["error","note"].includes(entries.at(-1)?.type ?? "")
   const fresh = !entries.length
@@ -209,7 +250,21 @@ export function Chat({ chat }: { chat: Thread }) {
       }}>
         <div className="measure">
           {entries.map((item,i) => {
-            if (item.type === "tool") return <Tool key={i} item={item}/>
+            if (item.type === "tool") {
+              const group=groups.get(i)
+              if (!group) return <Tool key={i} item={item}/>
+              return group.tools[0]===item ? <ToolHistory key={id+group.id} {...group}/> : null
+            }
+            if (item.type==="warning" && item.draft) {
+              const draft=item.draft
+              return <section key={i} className="stage-draft">
+                <div className="bubble note">{item.text}</div>
+                <div className="author">阶段答复 · 未验收
+                  <button title="复制阶段答复" className="icon" onClick={()=>navigator.clipboard.writeText(draft).then(()=>toast("已复制"))}><Copy/></button>
+                </div>
+                <Markdown text={draft}/>
+              </section>
+            }
             if (item.type === "user" && item.turnId) return <Turn key={item.turnId} id={id}
               turnId={item.turnId} text={item.text} excluded={item.excluded} decision={item.decision}
               interrupted={interrupted && item===lastTurn} busy={status !== "idle"}/>

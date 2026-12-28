@@ -68,8 +68,8 @@ export type Input = Command | { type: "folder"; root: string } | { type: "shutdo
   | { type:"probeMcp"; id:string; revision:string }
   | { type: "checkSettings" } | { type: "configure"; config: Config; activate?: string; initial?: boolean; invalid?: boolean }
 export type Entry =
-  | { type: "user" | "assistant" | "note" | "error" | "warning"; text: string; turnId?: string; excluded?: boolean; decision?: string; checkpoint?: TaskCheckpoint }
-  | { type: "tool"; name: string; label: string; output: string; state: "active" | "success" | "error"; diff?: string; skipped?:boolean; uncertain?:boolean }
+  | { type: "user" | "assistant" | "note" | "error" | "warning"; text: string; turnId?: string; excluded?: boolean; decision?: string; checkpoint?: TaskCheckpoint; draft?:string; elapsedMs?:number }
+  | { type: "tool"; observation?:Pick<import("../src/runtime/evidence").Observation,"status"|"summary"|"runId">; name: string; label: string; output: string; state: "active" | "success" | "error"; diff?: string; skipped?:boolean; uncertain?:boolean }
 export type Pending = { token: string; request: Request | { action: "ask"; question: string } }
 
 export interface Thread {
@@ -101,6 +101,7 @@ export interface Thread {
   pending?: Pending
 }
 export interface View {
+  runtimeVersion: string
   checkpoints?: CheckpointOverview
   contextSettings: ContextSettings
   windows: Record<string, number>

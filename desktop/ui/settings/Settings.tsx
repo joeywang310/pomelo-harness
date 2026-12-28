@@ -52,7 +52,9 @@ export function Settings() {
         if (editing !== undefined) { e.preventDefault(); back() }
       }} onPointerDownOutside={e => { if (editing !== undefined) e.preventDefault() }}>
         <header>
-          <Dialog.Title>设置</Dialog.Title><span className="spacer"/>
+          <Dialog.Title>设置</Dialog.Title>
+          <small className="muted" title="当前运行的 Agent 版本">Pomelo v{view.runtimeVersion}</small>
+          <span className="spacer"/>
           <button className="secondary" onClick={() => send({ type: "settings", input: { action: "open" } })}>打开配置文件</button>
           <Dialog.Close className="icon" title="关闭"><X/></Dialog.Close>
         </header>
