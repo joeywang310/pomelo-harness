@@ -26,12 +26,12 @@ test("拒绝多余文字、半截包装和多个 JSON，不能将缺失字段当
   expect(score(s,"{}",{issue:null})).toEqual(["issue"])
 })
 
-test("本机回放按组别、步骤和预算匹配样本，不能用调高额度的对照替代原用例",()=>{
+test("本机回放按组别和预算匹配样本，不能用调高额度的对照替代原用例",()=>{
   const fixture=(extra={})=>({suite:"budget",name:"reject-after-summary",pass:1,
-    problems:[],environment:{stream:true,steps:12,...extra}})
+    problems:[],environment:{stream:true,...extra}})
   const find=(rows,limit=4800)=>replaySample(rows,"budget","reject-after-summary",{limits:{maxTokens:limit}})
   const standard=fixture({maxTokens:4800}),raised=fixture({maxTokens:6600})
-  const other=[fixture({steps:14}),fixture({control:"restored"}),fixture({review:true}),fixture({stream:false}),
+  const other=[fixture({control:"restored"}),fixture({review:true}),fixture({stream:false}),
     {...fixture(),suite:"different"},{...fixture(),name:"different"},{...fixture(),pass:2},{...fixture(),problems:[{}]}]
   expect(find([raised,...other])).toBeUndefined()
   expect(find([fixture(),standard,raised,...other])).toBe(standard)

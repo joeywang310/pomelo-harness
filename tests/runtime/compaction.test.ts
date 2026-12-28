@@ -348,18 +348,13 @@ test("新输入或工具定义本身已超限时，不付费压缩无关历史",
   }
 })
 
-test("只有一步剩余时，无效的自动压缩或拒绝恢复不会挤掉主请求",async()=>{
-  let requests = 0
-  const session = new Session({tools:new Map(),maxSteps:1,previous:old,model:model(async()=>{
-    requests++; return reply(note)
-  }),context:()=>contextBudget("m",2200)},"sys")
-  await expect(session.submit("hi")).rejects.toThrow("超过可用输入")
-  expect(requests).toBe(0)
-  const rejected = new Session({tools:new Map(),maxSteps:2,previous:old,model:model(async()=>{
+test("自动摘要请求本身也遇到溢出时不会无限递归重试",async()=>{
+  let requests=0
+  const rejected=new Session({tools:new Map(),previous:old,model:model(async()=>{
     requests++; return overflow()
   })},"sys")
   await expect(rejected.submit("hi")).rejects.toThrow("过长")
-  expect(requests).toBe(1)
+  expect(requests).toBe(2)
 })
 
 test("只有已交付回复中的待办原文可以进入下一步，拒绝模型重写旧要求或引用工具内容",async()=>{

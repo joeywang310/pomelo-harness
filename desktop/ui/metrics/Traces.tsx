@@ -75,14 +75,13 @@ export function Trace({ run, back }: { run: Link; back: () => void }) {
         {error && <span role="alert">评价保存失败，请重试</span>}
       </div>}
       {d && <p className="mc-note">
-        {d.manual ? "手动压缩" : "目标 "+number(d.goals)+" · 步数上限 "+d.maxSteps+" · 复核 "+
-          (d.review ? {none:"未执行",pending:"待定",failed:"未通过",passed:"通过"}[d.review] : "—")}
+        {d.manual ? "手动压缩" : "目标 "+number(d.goals)}
         {" · 网络重试 "+d.recoveries+" 次（计划等待 "+ms(d.backoffMs)+"） · 压缩 "+d.compactions+
           " 次 · 折叠 "+d.folded+" 条工具结果（估算减少 "+number(d.savedTokens)+" Token）"}
       </p>}
       {total > 0 && <>
         <h3>耗时分布 <small>共 {ms(total)} · 并发区间去重，审批单独计时</small></h3>
-        <Strip parts={phases.map((p,i)=>[p,values[i],ms(values[i])+" · "+pct(values[i],total)])}/>
+        <Strip parts={phases.flatMap((p,i)=>values[i] ? [[p,values[i],ms(values[i])+" · "+pct(values[i],total)]] : [])}/>
       </>}
     </section>
     {!!requests.length && <section className="mc-card">

@@ -5,7 +5,6 @@ import { InvalidStop, type Message, type Model } from "../../providers/model"
 import type { ObserveHttp } from "../../providers/trace"
 import { outputCap, type TaskMeter } from "../budget/meter"
 import type { Price } from "../budget/usage"
-import { reviewPrompt } from "../completion"
 import { analyzeContext } from "../context"
 import { estimate } from "../output/estimate"
 import type { Event } from "../session"
@@ -25,8 +24,6 @@ export interface SummaryTarget {
 
 export interface Invocation {
   model: Model
-  maxSteps?: number
-  hardCeiling?: number
   projectGuidance?:string
   retryTransient?: boolean
   precomputeSummary?: boolean
@@ -63,27 +60,14 @@ export class ContextRun {
   private prepared = false
 
   constructor(private memory: ContextManager, private options: Invocation, private meter: TaskMeter,
-    private signal: AbortSignal, private collect?: () => void, private needsReview?: () => boolean) {
+    private signal: AbortSignal, private collect?: () => void) {
     this.policy = options.context?.() ?? contextBudget("")
   }
 
-  get remaining() { return (this.options.maxSteps ?? 12) - this.step }
-
-  // 自动压缩时不能吃掉主回答和已经确定需要的复核请求。
-  private reserved(checking: boolean) {
-    return !checking && this.needsReview?.() ? 2 : 1
-  }
-
-  private ensureStep() {
+  private next(summary?: SummaryTarget) {
     this.signal.throwIfAborted()
-    const limit = this.options.maxSteps ?? 12
-    if (this.step >= limit) throw Error("Step budget · 已用完 "+limit+" 次模型请求，未完成的检查已保留，核对后可续办。")
-  }
-
-  private next(review: boolean, summary?: SummaryTarget) {
-    this.ensureStep()
     this.step++
-    this.options.emit?.({ type:"step", number:this.step, review,
+    this.options.emit?.({ type:"step", number:this.step,
       summary: summary && { model:summary.name, provider:summary.provider } })
   }
 
@@ -99,22 +83,22 @@ export class ContextRun {
   }
 
   // 只在已授权的慢验证期间提前压缩。调用者等摘要和验证都结束后才追加回执。
-  // 保留一次交付和一次复核，最多允许一个摘要请求。关闭默认的额外付费行为。
+  // 最多允许一个摘要请求。关闭默认的额外付费行为。
   async prepareDuringTests(turn: Turn) {
     const { trigger, autoCompact } = this.policy
     if (!this.options.precomputeSummary || !autoCompact || this.prepared || this.softFailed ||
-        this.remaining < 4 || this.lastInput < trigger - Math.min(6000, trigger / 10) ||
+        this.lastInput < trigger - Math.min(6000, trigger / 10) ||
         this.lastInput >= trigger || this.signal.aborted) return
     this.prepared = true
     try {
-      await this.compact("auto","",turn,false,true)
+      await this.compact("auto","",turn,true)
     } catch {
       if (!this.signal.aborted) this.options.emit?.({type:"notice",text:"提前摘要未完成，保留原始历史并继续常规上下文管理。"})
     }
   }
 
-  async compact(reason: Reason, focus = "", active?: Turn, checking = false, single = false) {
-    const plan = this.memory.plan(this.policy,reason,active,checking)
+  async compact(reason: Reason, focus = "", active?: Turn, single = false) {
+    const plan = this.memory.plan(this.policy,reason,active)
     if (!plan) return
     const { options, signal } = this
     const target = options.summaryTarget?.(this.policy.summary) ?? { model:options.model, name:"当前模型", provider:"",
@@ -133,9 +117,8 @@ export class ContextRun {
     const usable = Math.min(target.budget.inputLimit, target.budget.window - summaryReserve)
     const maxInput = reason === "overflow" ? Math.min(8192,usable) : usable
     const sources = new SummarySources(plan.delivered,plan.previous?.summary,plan.removed,focus)
-    const available = this.remaining - (reason === "manual" ? 0 : this.reserved(checking))
     const draft = await summarize(transcript(plan.removed,sources),plan.previous?.summary,focus,maxInput,async input => {
-      this.next(false,target)
+      this.next(target)
       requests++
       let room: number | undefined, output: number | undefined, reasoning: number | undefined
       const detail = () => " 窗口余量 " + (room ?? "未知") + "，任务可用 " +
@@ -174,7 +157,7 @@ export class ContextRun {
         if (error instanceof InvalidSummary) throw new InvalidSummary(error.message + detail())
         throw error
       }
-    },single ? Math.min(1,available) : available,plan.partial)
+    },single ? 1 : undefined,plan.partial)
     signal.throwIfAborted()
     const summary = sources.preserve(draft)
     const after = plan.after(summary)
@@ -191,34 +174,24 @@ export class ContextRun {
     return record
   }
 
-  async request(turn: Turn, review?: { check: boolean; goals?: string }) {
+  async request(turn: Turn) {
     const { policy, signal, options } = this
     let cleaned = false, recovered = false, attempts = 0, summarized = false, repairedStop = false
     while (true) {
-      this.ensureStep()
-      // 摘要可能耗时几秒。重新构建主请求时先接收这段时间到达的插话。
-      if (!review) this.collect?.()
-      const { messages, start } = review ? { start:1, messages:[
-        { role:"system", content:reviewPrompt }, ...turn.messages,
-        { role:"user", content:(review.check ? "Acceptance passed. Review now." : "Review now.") + (review.goals ? "\n"+review.goals : "") }
-      ] as Message[] } : this.memory.project(turn)
-      // 按实际剩余额度计算。压缩、异常回复修复或限流重试都可能把本轮变成最后一轮。
-      const finalStage = options.maxSteps===options.hardCeiling
-      const closing = !review && finalStage && this.remaining<=this.reserved(false)
-      if (!review && options.projectGuidance) messages[0].content+="\n"+options.projectGuidance
-      // 动态提示只投影到本次请求末尾。工具回执已经闭合，不改写可复用的系统前缀，
-      // 也不把剩余步数、临时纠错等过期信息带入后续任务或摘要。
-      const notes: string[] = []
-      if (closing) notes.push("Final answer only. Tools disabled. State evidence, blockers, unverified work and where to resume. If unfinished begin with [PARTIAL]. Do not claim success without evidence.")
-      else if (!review && options.hardCeiling && this.step >= Math.floor(options.hardCeiling*0.75))
-        notes.push((options.hardCeiling-this.step)+" requests left including delivery. Prioritize necessary verification and close the plan.")
-      if (!review && this.reminder) notes.push(this.reminder)
-      if (notes.length) {
+      signal.throwIfAborted()
+      this.collect?.()
+      const { messages, start } = this.memory.project(turn)
+      if (options.projectGuidance) messages[0].content+="\n"+options.projectGuidance
+      // 临时纠错信息只随当前重试发送，不改写已有历史。
+      if (this.reminder) {
         const tail=messages.at(-1)
-        const runtime="[Runtime] "+notes.join("\n")
+        const runtime="[Runtime] "+this.reminder
         // 保持角色和调用配对，不把临时提示伪装成用户插话。无工具回执时保留系统提示。
-        if (tail?.role==="tool") messages[messages.length-1]={...tail,content:JSON.stringify({...JSON.parse(tail.content),runtime})}
-        else messages[0].content+="\n"+runtime
+        if (tail?.role==="tool") {
+          const receipt=JSON.parse(tail.content)
+          receipt.runtime=[receipt.runtime,runtime].filter(Boolean).join("\n")
+          messages[messages.length-1]={...tail,content:JSON.stringify(receipt)}
+        } else messages[0].content+="\n"+runtime
       }
       // 只投影到本轮用户消息。保留原始消息，避免摘要和下一轮重复保存固定项。
       const decisions = options.decisions?.()
@@ -230,16 +203,16 @@ export class ContextRun {
       let started = false
       const startStep = () => {
         if (started) return
-        this.next(!!review)
+        this.next()
         started = true
       }
-      const meter = this.meter.scope(options.price, !!review, (input,payload) => {
+      const meter = this.meter.scope(options.price, false, (input,payload) => {
         const hard = input > policy.inputLimit
         if (hard && requiredInput(messages,start,payload) > policy.inputLimit) {
           throw Error("本轮必须保留的输入已超过可用输入 " + policy.inputLimit +
             " Token。请缩短输入或核对模型窗口，未压缩历史。")
         }
-        const stage = this.memory.stage(input, policy, this.meter.warmPrefix)
+        const stage = this.memory.stage(input, policy, this.meter.warmPrefix, this.meter.reportedPrompt)
         if (!cleaned && stage) {
           cleaned = true
           const result = this.memory.prune(stage)
@@ -248,8 +221,7 @@ export class ContextRun {
             throw new RebuildContext()
           }
         }
-        const spare = this.remaining > this.reserved(!!review)
-        if (policy.autoCompact && !recovered && spare && ((input >= policy.trigger && !attempts && !this.softFailed) ||
+        if (policy.autoCompact && !recovered && ((input >= policy.trigger && !attempts && !this.softFailed) ||
             (hard && attempts < 3))) throw new NeedsCompaction(input)
         if (hard) throw Error("上下文预计 " + input + " Token，超过可用输入 " +
           policy.inputLimit + "。请手动压缩、缩短输入或核对模型窗口。")
@@ -257,23 +229,19 @@ export class ContextRun {
         startStep()
         return policy.window - input
       }, summarized ? policy.reserve : 0)
-      meter.noTools = closing
       try {
-        const reply = await options.model(messages, signal, this.observe(messages,start), meter,
-          review && options.delta ? () => {} : options.delta)
+        const reply = await options.model(messages, signal, this.observe(messages,start), meter, options.delta)
         signal.throwIfAborted()
-        // 允许离线 Model 不调用传输层，仍然计入步数。
+        // 允许离线 Model 不调用传输层，仍然记录请求次数。
         startStep()
-        if (closing && reply.tool_calls?.length) throw Error("Step budget · 已进入收尾，未执行模型追加的工具调用。")
         this.reminder = undefined
         return reply
       } catch (error) {
         signal.throwIfAborted()
         // 网关可能在两个已成功的批次之间分别返回空答复。同一次请求只修复一次，
         // 每个任务最多修复三次。只重发模型请求，绝不回放之前的工具。
-        if (error instanceof InvalidStop && !review && !repairedStop && this.stopRepairs < 3) {
+        if (error instanceof InvalidStop && !repairedStop && this.stopRepairs < 3) {
           startStep()
-          if (this.remaining < this.reserved(false)) throw error
           repairedStop = true
           this.stopRepairs++
           this.reminder = [this.reminder, "Your last response ended without a usable answer. No calls from that response ran. Continue from recorded tool results, without repeating completed actions. Send a nonempty answer or a properly terminated tool batch."].filter(Boolean).join(" ")
@@ -283,7 +251,7 @@ export class ContextRun {
         if (options.retryTransient && error instanceof TransientResponse && this.retries < 2) {
           startStep()
           const delay = error.delay(this.retries)
-          if (delay === undefined || this.remaining < this.reserved(!!review)) throw error
+          if (delay === undefined) throw error
           options.emit?.({type:"recovering", status:error.status, attempt:++this.retries, delay})
           await wait(delay,undefined,{signal})
           continue
@@ -294,7 +262,7 @@ export class ContextRun {
           attempts++
           const hard = error.input > policy.inputLimit
           try {
-            if (await this.compact("auto","",turn,!!review)) {
+            if (await this.compact("auto","",turn)) {
               summarized = true
               continue
             }
@@ -310,9 +278,8 @@ export class ContextRun {
         // 仅明确的输入过长拒绝可恢复，失败后最多重发一次。不会重放工具。
         if (!(error instanceof ContextOverflow) || recovered || !policy.autoCompact || !policy.recover) throw error
         startStep()
-        if (this.remaining <= this.reserved(!!review)) throw error
         recovered = true
-        if (!await this.compact("overflow","",turn,!!review)) throw error
+        if (!await this.compact("overflow","",turn)) throw error
         summarized = true
       }
     }

@@ -61,12 +61,11 @@ test("同一原因连续三次才终止，不同阻塞各自获得修正机会",
   expect(()=>c.retry("编译错误")).toThrow("同一问题")
 })
 
-test("审查遇到搜索未命中后仍交给模型复核，正式答复包含完整发现",async()=>{
+test("审查遇到搜索未命中后直接交付，正式答复包含完整发现",async()=>{
   const tools=await workspace(".",{shell:true})
   let n=0
   const events:Event[]=[]
-  const session=new Session({tools,review:true,emit:e=>events.push(e),model:async(_,__,___,meter)=>{
-    if (meter?.review) return {role:"assistant",content:'{"status":"completed"}'}
+  const session=new Session({tools,emit:e=>events.push(e),model:async(_,__,___,meter)=>{
     if (!n++) return {role:"assistant",content:null,tool_calls:[
       {id:"a",type:"function",function:{name:"shell",arguments:JSON.stringify({command:"grep NoSuchEntryAAAA README.md"})}},
       {id:"b",type:"function",function:{name:"update_plan",arguments:JSON.stringify(plan.args)}}
@@ -75,7 +74,7 @@ test("审查遇到搜索未命中后仍交给模型复核，正式答复包含�
   }},"test")
   await session.submit(prompt)
   expect(events.filter(e=>e.type==="retry")).toHaveLength(0)
-  expect(events.filter(e=>e.type==="step" && e.review)).toHaveLength(1)
+  expect(events.filter(e=>e.type==="step")).toHaveLength(2)
   expect(events.find(e=>e.type==="done")?.answer).toContain("保留审查发现")
   expect(events.find(e=>e.type==="notice")?.text).toContain("未找到可执行文件")
   session.dispose()

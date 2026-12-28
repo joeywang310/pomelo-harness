@@ -48,6 +48,19 @@ export function searchMiss(command:string,exit:string) {
   return !first && (last==="grep" || last==="rg")
 }
 
+// 只识别静态的读文件、查路径。不能凭 exit 1 就把断言失败、权限错误或脚本当成未找到。
+export function lookupMiss(command:string,exit:string,output:string) {
+  if (exit!=="exit 1" && exit!=="exit 2") return false
+  const text=command.trim()
+  if (exit==="exit 1" && /^(?:command -v|which) [\w.+/-]+$/.test(text) && !output.trim()) return true
+  if (/[\n\r`$;|<>\\]/.test(text)) return false
+  const reads=text.split(/\s*&&\s*/)
+  if (!reads.every(part=>/^(?:(?:ls|cat|head|tail)(?:\s+-[a-zA-Z0-9]+)*|sed\s+-n\s+(?:'\d+(?:,\d+)?p'|\d+(?:,\d+)?p))(?:\s+[\w./@+-]+)+$/.test(part))) return false
+  // 不忽略混合输出，尤其是同一条命令里另外报告的错误。
+  return output.trim().split(/\r?\n/).every(line=>
+    /^(?:ls|cat|head|tail|sed): .+[: ] (?:No such file or directory|没有那个文件或目录)$/.test(line))
+}
+
 export interface MavenScope {
   target:string
   goal:"compile"|"test"

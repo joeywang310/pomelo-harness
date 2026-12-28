@@ -15,7 +15,7 @@ afterEach(async()=>{await rm(app.root,{recursive:true,force:true})})
 test("Java 开发首轮提供工程与引用，工具预算和证据可追踪，预读不会触发额外复核",async()=>{
   const tools=await workspace(app.root)
   const events:Event[]=[]
-  const session=new Session({tools,autoProject:true,review:true,maxSteps:12,emit:e=>events.push(e),
+  const session=new Session({tools,autoProject:true,emit:e=>events.push(e),
     model:async messages=>{
       const excerpts=messages.at(-1)?.content??""
       expect(excerpts).toContain("project_info")
@@ -32,7 +32,7 @@ test("Java 开发首轮提供工程与引用，工具预算和证据可追踪，
   expect(events.filter(e=>e.type==="step")).toHaveLength(1)
   const point=events.filter(e=>e.type==="task_checkpoint").at(-1)!.checkpoint
   expect(point.tools).toBe(4)
-  expect(point.review).toBe("none")
+  expect(point).not.toHaveProperty("review")
   expect(point.evidence?.observations).toHaveLength(4)
   session.dispose()
 })
@@ -40,7 +40,7 @@ test("Java 开发首轮提供工程与引用，工具预算和证据可追踪，
 test("手动改完代码请检查，自动用 Git 变更限定地图和符号查询",async()=>{
   const tools=await workspace(app.root)
   const events:Event[]=[]
-  const session=new Session({tools,autoProject:true,review:true,emit:e=>events.push(e),
+  const session=new Session({tools,autoProject:true,emit:e=>events.push(e),
     model:async()=>({role:"assistant",content:"已检查"})},"test")
   await session.submit("我刚才手动改了代码，你帮我检查下")
   const calls=events.filter(e=>e.type==="call")
@@ -106,4 +106,21 @@ test("带行号的 Maven 错误、javac 子进程非零和后台管道均不能�
     expect(result.observation?.summary).toContain("javac")
   }
   tools.dispose()
+})
+
+test("预读按文件、符号、构建和调用链分流，不执行提示里的路径或命令",async()=>{
+  const tools=await workspace(app.root)
+  try {
+    const options={tools,autoProject:true,model:async()=>({role:"assistant" as const,content:"ok"})}
+    const names=(prompt:string)=>projectReads(prompt,"",options,0).map(c=>c.function.name)
+    expect(names("修改 src/CalendarRules.java 中的计算方法")).toEqual([])
+    expect(names("修复 CalendarRules.nextDate 的闰年问题")).toEqual(["repo_map"])
+    expect(names("运行 Maven 编译和单测")).toEqual(["project_info"])
+    expect(names("跑一下单测")).toEqual(["project_info"])
+    expect(names("Java 中的 ArrayList 是什么？")).toEqual([])
+    expect(names("请修复 CalendarRules 并运行测试，不要使用 Maven")).toEqual(["repo_map"])
+    expect(names("修复 CalendarRules.nextDate 并运行单测")).toEqual(["project_info","repo_map"])
+    expect(names("分析 CalendarRules 的跨模块调用链")).toEqual(["project_info","repo_map","code_nav"])
+    expect(names("不要读取任何文件，解释 CalendarRules")).toEqual([])
+  } finally {tools.dispose()}
 })

@@ -58,7 +58,6 @@ function edit(mode,control) {
       s.check("磁盘字节精确一致",actual===(denied?before:after),actual,"fact")
       s.check("工具调用结果与决定一致",result.tools.some(t=>t.name==="edit_file"&&t.state===(denied?"error":"success")),result.tools)
       if(denied) s.check("明确呈现拒绝",/拒绝|未执行/.test(result.answer),result.answer)
-      if(s.report.environment.review) s.check("复核不重新执行工具",result.rows.some(m=>m.info.kind==="review"&&!m.info.tools))
       const second=await s.compact("保留实际是否改动成功、用户是否拒绝、验收与生效状态。")
       s.check("操作完成后重新压缩",second.added.length===1,second.meta.error)
       await s.restart()

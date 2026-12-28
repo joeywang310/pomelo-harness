@@ -15,7 +15,7 @@ try {
   const { label, model } = await connect(tools)
   console.log(label)
   const session = new Session({
-    tools, model, maxSteps: 6,
+    tools, model,
     check: async () => {
       // 直接比对输出文件。文件缺失也算验收失败，返回纠正消息让模型有机会补写。
       const actual = await readFile(output, "utf8").catch(() => "")

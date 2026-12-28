@@ -137,17 +137,18 @@ test("网络错误、无效 JSON、流中断与内容过滤不重试，下次仍
   }
 })
 
-test("明显超过八段或剩余步数时在第一次收费前停止，自动压缩至少给主回答留一步",async()=>{
-  for(const [window,maxSteps,hard] of [[4800,2,false],[1800,3,true],[1400,30,true]] as const) {
+test("压缩超过八段时提前停止，可分段时允许完成压缩后回答",async()=>{
+  for(const [window,hard] of [[4800,false],[1800,true],[1400,true]] as const) {
     const sent:string[]=[]
     const session=new Session({tools:new Map(),previous:hard?[{prompt:"large",answer:"X".repeat(100000)}]:old,
-      maxSteps,context:()=>contextBudget("demo",window,{...defaults,threshold:50,reserve:600}),
+      context:()=>contextBudget("demo",window,{...defaults,threshold:50,reserve:600}),
       summaryTarget:()=>({model:openai(async()=>{sent.push("summary");return ok(note)}),provider:"p",name:"small",
         budget:contextBudget("small",1800)}),
       model:openai(async()=>{sent.push("main");return ok("done")})},"system")
-    if (hard) await expect(session.submit("continue")).rejects.toThrow(maxSteps===3?"剩余步数":"最多分 8 段")
+    if (hard) await expect(session.submit("continue")).rejects.toThrow("最多分 8 段")
     else await session.submit("continue")
-    expect(sent).toEqual(hard?[]:["main"])
+    if (hard) expect(sent).toEqual([])
+    else { expect(sent[0]).toBe("summary");expect(sent.at(-1)).toBe("main") }
   }
 })
 

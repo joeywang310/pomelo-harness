@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
-import { estimate, take } from "../../runtime/output/render"
-import { splitsPair } from "../../text"
+import { estimate } from "../../runtime/output/estimate"
+import { ranges, sections } from "./sections"
 import { maxSize, stale, version, load, save } from "./storage"
 import { patchTool } from "../patch/apply"
 import { createTwoFilesPatch } from "diff"
@@ -8,39 +8,6 @@ import { z } from "zod"
 import type { ToolSet } from "../registry"
 import type { Paths } from "./paths"
 import { authorize, offset, path, tool } from "../shared"
-
-function page(text: string, start: number, count: number, numbered: boolean, column: number, snapshot:string, tokens=Infinity) {
-  // offset 从第 1 行算。行数和输出长度两个上限谁先达到就停，下一页从未读的行开始。
-  const lines = text.split("\n")
-  if (lines.at(-1) === "") lines.pop()
-  if (!lines.length) return ""
-  if (start > lines.length) throw Error("File has " + lines.length + " lines")
-  // 超长行不能仅保留首尾，否则缺失的中段无法再读。列号只作用于第一行。
-  const first = lines[start - 1]
-  if (column > first.length + 1) throw Error("Column exceeds first line length")
-  if (splitsPair(first, column - 1)) throw Error("Column splits a Unicode character. Use the returned column.")
-  lines[start - 1] = first.slice(column - 1)
-  let output = ""
-  let room = Math.max(14,tokens-48)
-  let index = start - 1
-  while (index < lines.length && index < start - 1 + count) {
-    const prefix = numbered ? (index + 1) + " | " : ""
-    if (lines[index].length > 12000 || estimate(prefix+lines[index]+"\n") > room) {
-      if (index > start - 1) break
-      const cap = splitsPair(lines[index], 12000) ? 11999 : 12000
-      const width = take(lines[index].slice(0,cap),room-estimate(prefix)).length
-      return prefix + lines[index].slice(0, width) + "\n[truncated line: offset=" + start + " column=" + (column + width) + " snapshot="+snapshot+"]"
-    }
-    const line = prefix + lines[index]
-    if (output.length + line.length > 14500) break
-    room -= estimate(line+"\n")
-    output += line
-    if (index < lines.length - 1 || text.endsWith("\n")) output += "\n"
-    index++
-  }
-  if (index < lines.length) output += "[more lines: offset=" + (index + 1) + " total=" + lines.length + " snapshot="+snapshot+"]"
-  return output
-}
 
 function replace(text: string, oldString: string, newString: string, all: boolean) {
   // 模型常用 LF 书写多行参数。文件统一使用 CRLF 时，先把查找串和替换串转为相同换行符。
@@ -68,21 +35,40 @@ export function fileTools(tools: ToolSet, fs: Paths) {
   const seen = new Map<string, string>()
   tools.onDispose(() => seen.clear())
   tools.set("read_file", tool(
-    "Read UTF-8 text at a relative or absolute path, including literal brackets. offset is a 1-based line number. Use grep to locate large-file sections. Read each related block in one call instead of many small overlapping slices. A page holds up to 500 lines within the batch output budget. Follow offset, snapshot and optional 1-based UTF-16 column to continue.",
-    z.strictObject({ path, offset, limit:z.int().positive().optional(), snapshot:z.string().max(32).optional(), column: z.int().positive().optional(), line_numbers: z.boolean().optional() }),
-    async ({ path, offset = 1, limit = 500, column = 1, line_numbers = false, snapshot }, signal, _track, read, context) => {
+    'UTF-8. Use ranges:[{"start":1,"end":12},{"start":80,"end":120}] (1-based inclusive, numbered, max 12 blocks/500 lines) OR offset/limit/UTF-16 column. Resume with snapshot. refresh=true repeats visible text.',
+    z.strictObject({ path, offset, limit:z.int().positive().optional(), snapshot:z.string().max(32).optional(), column: z.int().positive().optional(),
+      line_numbers: z.boolean().optional(), ranges:ranges.optional(), refresh:z.boolean().optional() }),
+    async (args, signal, _track, read, context) => {
+      const {path,snapshot}=args
       const { target: file, info } = await fs.access(path, "read", signal)
       if (!info) throw Error("Not a regular file")
-      const text = await load(file, info, signal)
-      const id = createHash("sha256").update(text).digest("hex").slice(0,16)
+      const stamp=version(info)!
+      const identity=JSON.stringify([file,stamp])
+      // 每次独立检查权限和元数据；只共享同一调度批次中尚未完成的相同版本读取。
+      const pending=context?.pendingReads
+      const bytes=pending?.get(identity) ?? load(file,info,signal)
+      pending?.set(identity,bytes)
+      let text:string
+      try { text=await bytes }
+      finally { if (pending?.get(identity)===bytes) pending.delete(identity) }
+      const id=createHash("sha256").update(text).digest("hex").slice(0,16)
       if (snapshot && snapshot!==id) throw Error("stale: file changed. Locate the requested section again.")
-      const hint = limit>500 ? "[limit capped at 500 lines]\n" : ""
-      const output = hint + page(text,offset,Math.min(limit,500),line_numbers,column,id,
-        context && context.tokens-estimate(hint))
-      context?.observe({status:"observed",snapshotId:id,location:path,summary:"读取起点 "+offset+":"+column})
-      const stamp = version(info)!
+      const key=JSON.stringify([identity,id,!!args.ranges || !!args.line_numbers])
+      const visible=context?.visibleReads
+      const prior=visible?.get(key)??[]
+      // 默认读取可直接复用带行号的原文。显式要求无行号时保留原始排版。
+      const initial=!args.ranges && !args.limit && !args.offset && !args.column && !args.snapshot && !args.refresh
+      const numbered=initial && args.line_numbers===undefined ? visible?.get(JSON.stringify([identity,id,true])) : undefined
+      const matches=args.line_numbers===false && !args.ranges ? undefined : visible?.matches.get(identity)
+      // 小文件能一次交付就保留全文，避免为剩余几行多发一次请求。并行批次仍服从总预算。
+      const small=text.length<=7200 && estimate(text)<=2400
+      const tokens=initial && context && !small ? Math.min(1800,context.tokens) : context?.tokens
+      const {output,lines,spans}=sections(text,args,id,tokens,numbered ? prior.concat(numbered) : prior,matches)
+      context?.cover?.({key,lines})
+      const summary=spans.map(s=>s.start+"-"+s.end).join(", ")
+      context?.observe({status:"observed",snapshotId:id,location:path,summary:"请求行 "+summary})
       seen.set(file, stamp)
-      read?.(JSON.stringify([file,stamp,offset,limit,column,line_numbers]))
+      read?.(JSON.stringify([key,spans,args.column??1]))
       return output
     }))
 

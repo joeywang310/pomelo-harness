@@ -153,15 +153,14 @@ try {
   await click("重新读取")
   await page.getByText("请检查 providers.json 的格式",{exact:true}).waitFor()
   assert.equal(await readFile(config,"utf8"),"{")
-  await writeFile(config,original)
+  await writeFile(config,JSON.stringify({...JSON.parse(original),agent:{mode:"ask",maxSteps:15,continuous:true,review:"risk"}}))
   await click("重新读取")
   await exact("已重新读取配置").waitFor()
   await click("Agent 预设")
   await click("只读")
-  await page.locator("#limit").fill("15")
   await click("保存预设")
   await exact("已保存 Agent 预设").waitFor()
-  assert.deepEqual(JSON.parse(await readFile(config,"utf8")).agent, {mode:"read",maxSteps:15})
+  assert.deepEqual(JSON.parse(await readFile(config,"utf8")).agent, {mode:"read"})
 
   // 文件层也要校验密钥与目标绑定，单改 JSON 不能把原凭据转发到另一个地址。
   const current = await readFile(config, "utf8")

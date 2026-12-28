@@ -239,7 +239,7 @@ export function metrics(db: DatabaseSync, chats: ReadonlyMap<string, Pick<Thread
         state, verdict, steps, durationMs:duration, usage:current,
         tools:{calls, failures, refused, skipped, clipped}, interventions, approvals, returns,
         acceptance:{attempts, result:check},
-        diagnostics:d && { manual:d.manual, maxSteps:d.maxSteps, goals:d.goals, review:d.review,
+        diagnostics:d && { manual:d.manual, goals:d.goals,
           pendingJobs:d.pendingJobs, recoveries:d.recoveries, backoffMs:d.backoffMs,
           folded:d.folded, savedTokens:d.savedTokens, compactions:d.compactions }
       })

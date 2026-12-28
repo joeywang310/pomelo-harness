@@ -8,7 +8,6 @@ import { responsesModel } from "../../src/providers/responses"
 import { geminiModel } from "../../src/providers/gemini"
 import { chatModel,type Http,type Reply,type ToolCall } from "../../src/providers/model"
 import { schedule } from "../../src/runtime/scheduler"
-import { profiles } from "../../src/runtime/budget/profiles"
 import { ProgressTracker } from "../../src/runtime/progress"
 import { estimate } from "../../src/runtime/output/estimate"
 
@@ -17,49 +16,23 @@ const batch=(...tool_calls:ToolCall[]):Reply=>({role:"assistant",content:null,to
 const reply=(content:string):Reply=>({role:"assistant",content})
 const sig=()=>AbortSignal.timeout(5000)
 
-for (const profile of Object.values(profiles)) {
-  test(profile.label+" · 硬上限前保留交付和必要复核，阶段边界只确认一次",async()=>{
-    const events:Event[]=[],payloads:any[]=[]
-    let asked=0
-    const tools=await workspace(".")
-    const model=chatModel("https://example.invalid","mock","",tools,async (_,init)=>{
-      const body=JSON.parse(String(init.body))
-      payloads.push(body)
-      const last=payloads.length===profile.maxSteps
-      const message=body.tools ? batch(call("read_file",{path:"package.json",offset:payloads.length,limit:1})) :
-        reply(last && profile.review?'{"status":"completed"}':"答复")
-      return Response.json({choices:[{finish_reason:message.tool_calls?"tool_calls":"stop",message}]})
-    })
-    const session=new Session({...profile,tools,model,emit:event=>events.push(event),extend:async()=>{asked++;return true}},"test")
-    await session.submit("inspect")
-    expect(payloads.length).toBe(profile.maxSteps)
-    expect(payloads.filter(p=>!p.tools)).toHaveLength(profile.review?2:1)
-    expect(asked).toBe(profile.continuous?3:0)
-    expect(events.filter(e=>e.type==="done")).toEqual([{type:"done",answer:"答复"}])
-    expect(events.some(e=>e.type==="commentary" && e.text.includes("剩余"))).toBeTrue()
-    session.dispose()
-  },15000)
-}
-
-test("last tool batch is discarded, local evidence survives disconnect or step exhaustion",async()=>{
-  for (const disconnected of [false,true]) {
+test("disconnect keeps local evidence without inventing a delivery",async()=>{
     const tools=await workspace(".",{write:true})
     const events:Event[]=[]
     let writes=0,requests=0
     tools.get("write_file")!.run=async()=>{writes++;return "changed"}
-    const session=new Session({tools,maxSteps:2,emit:e=>events.push(e),model:async (_,__,___,meter)=>{
+    const session=new Session({tools,emit:e=>events.push(e),model:async (_,__,___,meter)=>{
       if (++requests===1) return batch(call("Read",{path:"package.json"}))
-      expect(meter?.noTools).toBeTrue()
-      if (disconnected) throw Error("offline")
-      return batch(call("write_file",{path:"ignored",content:"never"}))
+      expect(meter?.noTools).toBeFalse()
+      throw Error("offline")
     }},"test")
-    await expect(session.submit("read")).rejects.toThrow(disconnected?"offline":"收尾")
+    await expect(session.submit("read")).rejects.toThrow("offline")
     expect(writes).toBe(0)
     expect(events.find(e=>e.type==="notice")?.text).toContain("package.json")
     const point=events.filter(e=>e.type==="task_checkpoint").at(-1)!.checkpoint
     expect(point.evidence?.observations[0]).toMatchObject({requestedName:"Read",name:"read_file",callId:"1",status:"observed"})
     expect(events.at(-1)).toMatchObject({type:"turn_ended",result:{status:"failed"}})
-  }
+    session.dispose()
 })
 
 test("Read only maps the strict one-based form. Canonical permission denials survive alias changes",async()=>{
@@ -116,22 +89,22 @@ test("分页服从批次预算，按实际返回位置续读，不拆开中文�
 
 test("partial answers do not pass acceptance or advance queued work",async()=>{
   let checks=0
-  const session=new Session({tools:new Map(),maxSteps:1,pauseOnError:true,check:async()=>{checks++;return undefined},
+  const session=new Session({tools:new Map(),pauseOnError:true,check:async()=>{checks++;return undefined},
     model:async()=>{await session.submit("queued");return reply("[PARTIAL] still testing")}},"test")
   await expect(session.submit("start")).rejects.toThrow("尚未完成")
   expect(checks).toBe(0)
   expect(session.queuePaused).toBeTrue()
 })
 
-test("all four protocol adapters omit tools from the final answer request", async()=>{
+test("all four protocol adapters keep tools available for ordinary requests", async()=>{
   const tools=await workspace(".")
   const base="https://pomelo.invalid"
   let count=0
   function respond(data:object):Http {
     return async (_,init)=>{
       const payload=JSON.parse(String(init.body))
-      expect(payload.tools).toBeUndefined()
-      expect(JSON.stringify(payload)).toContain("Final answer only")
+      expect(payload.tools?.length).toBeGreaterThan(0)
+      expect(JSON.stringify(payload)).not.toContain("Final answer only")
       count++
       return Response.json(data)
     }
@@ -143,7 +116,7 @@ test("all four protocol adapters omit tools from the final answer request", asyn
     geminiModel(base,"test","",tools,respond({candidates:[{finishReason:"STOP",content:{parts:[{text:"ok"}]}}]}))
   ]) {
     const events:Event[]=[]
-    const session=new Session({tools,model,maxSteps:1,emit:e=>events.push(e)},"test")
+    const session=new Session({tools,model,emit:e=>events.push(e)},"test")
     await session.submit("hello")
     expect(events.filter(e=>e.type==="done")).toEqual([{type:"done",answer:"ok"}])
     session.dispose()
@@ -163,7 +136,7 @@ test("32-step review retains a step 27 build failure when a 43-call investigatio
   const model=chatModel("https://pomelo.invalid","test","",tools,async(_,init)=>{
     step++
     if (step===32) {
-      expect(JSON.parse(String(init.body)).tools).toBeUndefined()
+      expect(JSON.parse(String(init.body)).tools.length).toBeGreaterThan(0)
       throw Object.assign(Error("offline"),{code:"ECONNREFUSED"})
     }
     const read=call("read_file",{path:"package.json",offset:step,limit:1},"a-"+step)
@@ -171,7 +144,7 @@ test("32-step review retains a step 27 build failure when a 43-call investigatio
       step<=12?batch(read,call("Read",{path:"README.md",offset:step,limit:1},"b-"+step)):batch(read)
     return Response.json({choices:[{finish_reason:"tool_calls",message}]})
   })
-  const session=new Session({tools,model,maxSteps:32,emit:e=>events.push(e)},"test")
+  const session=new Session({tools,model,emit:e=>events.push(e)},"test")
   await expect(session.submit("审查未提交改动")).rejects.toThrow("拒绝连接")
   expect(step).toBe(32)
   expect(events.filter(e=>e.type==="tool")).toHaveLength(43)

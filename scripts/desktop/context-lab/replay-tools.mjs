@@ -6,8 +6,7 @@ export function replaySample(source,suite,name,options={}) {
     if(!env.stream||env.review||env.control) return false
     // 较早的批次没有 maxTokens 字段，当时只支持默认额度。
     const maxTokens=env.maxTokens??(suite==="budget"?4800:undefined)
-    return maxTokens===options.limits?.maxTokens&&
-      (env.steps==null||env.steps===(options.steps??12))
+    return maxTokens===options.limits?.maxTokens
   })
 }
 

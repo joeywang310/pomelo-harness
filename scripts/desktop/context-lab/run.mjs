@@ -10,7 +10,6 @@ if(!names.includes(suite)) throw Error("未知测试组，可选 "+names.join("�
 if(!/^[1-9][0-9]{0,3}$/.test(pass)) throw Error("轮次应为正整数")
 const group=suite==="recall"?{cases:recallCases}:await import("./"+suite+".mjs")
 Object.assign(options,group.options)
-if(process.env.POMELO_REVIEW==="1") options.review=true
 const control=process.env.POMELO_WORK_CONTROL||undefined
 if(control&&(suite!=="work"||!["direct","clarify"].includes(control)))throw Error("文件任务对照只能在 work 组使用 direct 或 clarify")
 const autoWindow=process.env.POMELO_QUALITY_WINDOW

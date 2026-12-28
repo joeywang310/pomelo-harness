@@ -7,6 +7,8 @@ import { basename, dirname, join, relative } from "node:path"
 import { z } from "zod"
 import type { Tool } from "../../providers/model"
 import type { Paths } from "./paths"
+import type { ToolContext } from "../../runtime/evidence"
+import { version } from "./storage"
 import { run } from "../command/process"
 import { clip, limit, offset, path, tool } from "../shared"
 
@@ -23,7 +25,7 @@ function page(start = 1, count = 100, tokens = Infinity) {
   let index = 0, size = 0, previous = ""
   const lines: string[] = []
   return {
-    add(value: string, file?: string) {
+    add(value: string, file?: string, accepted?:()=>void) {
       if (++index < start) return true
       // 每页第一条都带文件名。offset 按命中行计数，跳过的行不能影响分组。
       if (file) value = (previous === file ? "  " : file + ":") + value
@@ -33,6 +35,7 @@ function page(start = 1, count = 100, tokens = Infinity) {
         return false
       }
       previous = file ?? ""
+      accepted?.()
       tokens -= cost
       lines.push(value)
       size += value.length + 1
@@ -52,12 +55,13 @@ interface Search {
  * 只用 -g 排除路径，包含规则在本地匹配，因为正向 -g 可能覆盖 .gitignore。
  * 路径和模式都作为独立参数传入，避免 Shell 展开通配符。固定排序让翻页顺序可复现。
  */
-async function search(fs: Paths, params: Search, signal: AbortSignal, tokens?: number) {
+async function search(fs: Paths, params: Search, signal: AbortSignal, ctx?:ToolContext) {
   const { path = ".", hidden, glob, query, literal, ignore_case } = params
   const { target, info, outside } = await fs.access(path, "search", signal)
   if (info && !query) throw Error("glob expects a directory in path")
   const dir = info ? dirname(target) : target
-  const results = page(params.offset, params.limit, tokens)
+  const firstPage=!params.offset && !params.limit
+  const results = page(params.offset, params.limit, firstPage && ctx ? Math.min(1500,ctx.tokens) : ctx?.tokens)
   const matchers: ((file: string) => boolean)[] = []
   if (glob) {
     const pattern = glob.includes("/") ? glob.replace(/^\.\//, "") : "**/" + glob
@@ -79,7 +83,7 @@ async function search(fs: Paths, params: Search, signal: AbortSignal, tokens?: n
   args.push("--", info ? "./" + basename(target) : ".")
   const prefix = outside ? dir : relative(fs.cwd, dir)
   // 同一个文件可能连续匹配多行，只在切换文件时检查一次文件类型和硬链接数。
-  let lastFile = "", valid = false
+  let lastFile = "", valid = false, identity = ""
   function record(raw: string) {
     const event = query ? JSON.parse(raw) : undefined
     if (event && event.type !== "match" && event.type !== "context") return true
@@ -89,15 +93,21 @@ async function search(fs: Paths, params: Search, signal: AbortSignal, tokens?: n
     if (matchers.length && !matchers.some(match => match(name))) return true
     if (name !== lastFile) {
       lastFile = name
-      const info = lstatSync(join(dir, name), { throwIfNoEntry: false })
-      valid = !!info?.isFile() && info.nlink === 1
+      const targetFile=join(dir,name)
+      const info = lstatSync(targetFile, { throwIfNoEntry: false, bigint:true })
+      valid = !!info?.isFile() && info.nlink === 1n
+      if (valid && ctx?.match) identity=JSON.stringify([targetFile,version(info)])
     }
     if (!valid) return true
     const location = join(prefix, name)
     if (!event) return results.add(location)
     const text = event.data.lines.text
     if (text === undefined) return true
-    return results.add(event.data.line_number + (event.type==="context" ? "- " : ": ") + clip(text.trimEnd(), 600), location)
+    const row=event.data.line_number
+    const shown=clip(text.trimEnd(),600)
+    return results.add(row + (event.type==="context" ? "- " : ": ") + shown, location,()=>{
+      if (ctx?.match && (text===shown || text===shown+"\n")) ctx.match({identity,row,text:shown})
+    })
   }
 
   // 子进程按数据块输出，一条记录可能被拆开。保留末尾半条，等下一块到达后再解析。
@@ -134,10 +144,10 @@ export function searchTools(tools: Map<string, Tool>, fs: Paths) {
 
   tools.set("glob", tool("Find files recursively by glob (e.g. **/*.ts or *.java). Respect ignore rules. Results are workspace-relative for local directories.",
     z.strictObject({ ...scope, pattern }),
-    ({ pattern, ...options }, signal) => search(fs, { ...options, glob: pattern }, signal)))
+    ({ pattern, ...options }, signal, _track, _read, ctx) => search(fs, { ...options, glob: pattern }, signal,ctx)))
 
   tools.set("grep", tool("Search text recursively using ripgrep regex. First hit per file is path:line: text, indented lines continue that file. Use context (0-8 lines each side) for call sites, marked with a dash. Offset counts displayed rows. Set literal for exact string search, glob to narrow files. Skips ignored, binary and >8 MiB files.",
     z.strictObject({ ...scope, path: path.optional().describe("File or directory. Defaults to workspace root."), pattern,
       context:z.int().min(0).max(8).optional(), literal: z.boolean().optional(), ignore_case: z.boolean().optional(), glob: pattern.optional() }),
-    ({ pattern, ...options }, signal, _track, _read, ctx) => search(fs, { ...options, query: pattern }, signal, ctx?.tokens)))
+    ({ pattern, ...options }, signal, _track, _read, ctx) => search(fs, { ...options, query: pattern }, signal,ctx)))
 }

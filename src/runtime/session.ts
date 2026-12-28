@@ -25,13 +25,13 @@ export type Event =
   | { type: "verifying"; count: number }
   | { type: "prune"; result: Pruned }
   | { type: "usage"; stats: Stats }
-  | { type: "step"; number: number; review?: boolean; summary?: { model: string; provider: string } }
+  | { type: "step"; number: number; summary?: { model: string; provider: string } }
   | { type: "compacted"; record: Checkpoint }
   | { type: "call"; callId?: string; name: string; requestedName?:string; args: unknown; lane?: Lane; queueMs?: number; parallel?: number; groupParallel?: number; position?: number; executed?: boolean }
   | { type: "tool"; callId?: string; name: string; ok: boolean; output: string; observation?:import("./evidence").Observation; rawChars?: number; truncated?: boolean; refused?: boolean
       rawTokens?: number; sentTokens?: number; captureClipped?: boolean; outputClipped?: boolean; skipped?: boolean; cancelled?: boolean }
   | { type: "notice"; text: string; stage?: {report:string;draft:string} }
-  | { type: "retry"; reason: string; source?: "completion" | "check" | "review" }
+  | { type: "retry"; reason: string; source?: "completion" | "check" }
   | { type: "done"; answer: string }
 
 export interface Options extends Invocation {
@@ -43,8 +43,6 @@ export interface Options extends Invocation {
   concurrency?: number
   limits?: Limits
   extend?: Extend
-  continuous?: boolean
-  review?: boolean
   // 重启后只恢复已完成的对话，工具的中间状态和授权请求不能重放。
   previous?: PreviousTurn[]
   // 返回 undefined 表示通过，返回字符串则把失败原因交给模型修正，抛错会停止任务。
@@ -64,8 +62,6 @@ export class Session {
   constructor({ previous, seed, ...options }: Options, private system: string) {
     this.options = options
     this.memory = new ContextManager(system, options.tools.outputs, previous, seed)
-    const limit = options.maxSteps ?? 12
-    if (!Number.isSafeInteger(limit) || limit < 1) throw Error("Invalid maxSteps")
   }
 
   get busy() { return this.draining || !!this.active }

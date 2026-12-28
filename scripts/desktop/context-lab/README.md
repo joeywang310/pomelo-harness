@@ -29,7 +29,7 @@ export POMELO_APP="$PWD/release/0.9.0/mac-arm64/Pomelo.app/Contents/MacOS/Pomelo
 node scripts/desktop/context-lab/run.mjs long verify-long 'archive-224|turns-100'
 ```
 
-参数顺序为 `组名 批次名 [用例名称正则] [轮次]`。轮次默认为 1，部分组会据此变化数据，重复同一道题应沿用同一轮次和正则。`POMELO_REVIEW=1` 开启复杂操作的模型复核。使用 `POMELO_NONSTREAM=1` 可以在临时配置中关闭流式传输。未指定时沿用已保存的开关。
+参数顺序为 `组名 批次名 [用例名称正则] [轮次]`。轮次默认为 1，部分组会据此变化数据，重复同一道题应沿用同一轮次和正则。使用 `POMELO_NONSTREAM=1` 可以在临时配置中关闭流式传输。未指定时沿用已保存的开关。
 
 | 组名 | 主要覆盖 |
 |---|---|

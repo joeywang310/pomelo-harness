@@ -31,7 +31,6 @@ export type Extend = (message: string, signal: AbortSignal) => Promise<boolean>
 export interface Meter {
   prepare(payload: object, signal: AbortSignal): Promise<number | undefined>
   record(data: unknown): RequestUsage | void
-  review?: boolean
   noTools?: boolean
   maxOutput?: number
 }
@@ -41,11 +40,11 @@ export class TaskMeter implements Meter {
   taskAvailable?: number
   private estimatedInput = 0
   warmPrefix = false
+  reportedPrompt?: number
   private readonly stats: Stats
   private readonly base: Limits
   private lastWarning = 0
   private warningLevel = 0
-  review = false
 
   constructor(limits: Limits = {}, private price?: Price, private extend?: Extend,
     private notify?: (stats: Stats) => void) {
@@ -91,10 +90,10 @@ export class TaskMeter implements Meter {
   }
 
   // 摘要与主模型串行共享一个任务的累计上限，但每次按实际模型计价。
-  scope(price: Price | undefined, review: boolean, preflight: (input: number, payload: object) => number | undefined,
+  scope(price: Price | undefined, noTools: boolean, preflight: (input: number, payload: object) => number | undefined,
     afterSummary = 0, maxOutput = outputCap): Meter {
     return {
-      review, maxOutput,
+      noTools, maxOutput,
       prepare: (payload,signal) => this.prepare(payload,signal,{ price, preflight, afterSummary, maxOutput }),
       record: data => this.record(data,{ price })
     }
@@ -136,6 +135,7 @@ export class TaskMeter implements Meter {
   record(data: unknown, request?: { price?: Price }) {
     const { usage, estimated, fields, source } = usageOf(data, this.estimatedInput, estimate(JSON.stringify(data) ?? ""))
     const prompt = usage.input + usage.cacheRead + usage.cacheWrite
+    this.reportedPrompt = estimated ? undefined : prompt
     this.warmPrefix = fields.cacheRead && !estimated && prompt > 0 && usage.cacheRead >= prompt * 0.8
     for (const key of Object.keys(usage) as (keyof Usage)[]) this.stats[key] += usage[key]
     this.stats.estimated ||= estimated

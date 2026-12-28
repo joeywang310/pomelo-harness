@@ -44,7 +44,7 @@ try {
   const { label, model } = await connect(tools)
   console.log(label, "· 临时 Git 仓库，真实模型调用")
   const session = new Session({
-    tools, model, maxSteps: 18, emit: ui.emit,
+    tools, model, emit: ui.emit,
     // 模型即使声称已通过测试，仍要从磁盘核对改动范围，再独立验证功能和 Git 差异格式。
     async check(_, signal) {
       if (await readFile(file, "utf8") !== before.replace("> 50", ">= 50")) return "只需对原有比较运算符做最小修改。"

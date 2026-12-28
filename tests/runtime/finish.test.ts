@@ -10,32 +10,31 @@ const call=(id:string,name:string,args:object):ToolCall=>({id,type:"function",fu
 const batch=(...tool_calls:ToolCall[]):Reply=>({role:"assistant",content:null,tool_calls})
 const two=batch(call("a","read_file",{path:"README.md",limit:1}),call("b","list_dir",{path:"."}))
 
-test("两次读操作触发复核，纠正后只交付最后一版，复核内容和草稿不进入流",async()=>{
+test("两次读操作后直接流式交付，无附加模型请求",async()=>{
   const events:Event[]=[],stream:string[]=[]
   const tools=await workspace(".")
-  const replies:Reply[]=[two,...["错误结论",'{"status":"incomplete","reason":"有遗漏"}',"已修正",'{"status":"completed"}']
-    .map(content=>({role:"assistant" as const,content}))]
-  const session=new Session({tools,review:true,emit:e=>events.push(e),delta:chunk=>stream.push(chunk),
+  const replies:Reply[]=[two,{role:"assistant",content:"已修正"}]
+  const session=new Session({tools,emit:e=>events.push(e),delta:chunk=>stream.push(chunk),
     model:async (_,__,___,meter,delta)=>{
       const reply=replies.shift()!
       if (reply.content) {
-        expect(!!meter?.review).toBe(reply.content.startsWith("{"))
+        expect(meter?.noTools).toBeFalse()
         delta?.(reply.content)
       }
       return reply
     }},"test")
   await session.submit("检查")
-  expect(stream).toEqual([])
+  expect(stream).toEqual(["已修正"])
   expect(events.filter(e=>e.type==="done")).toEqual([{type:"done",answer:"已修正"}])
-  expect(events.at(-1)).toMatchObject({type:"turn_ended",result:{review:"passed",steps:{main:3,review:2}}})
+  expect(events.at(-1)).toMatchObject({type:"turn_ended",result:{steps:{main:2,summary:0}}})
   session.dispose()
 })
 
-test("验收阻塞保留说明，关闭复核时简单回答仍实时显示",async()=>{
+test("验收阻塞保留说明，简单回答仍实时显示",async()=>{
   for (const acceptance of [true,false]) {
     const stream:string[]=[],events:Event[]=[]
     const tools=await workspace(".")
-    const session=new Session({tools,review:false,emit:e=>events.push(e),delta:t=>stream.push(t),
+    const session=new Session({tools,emit:e=>events.push(e),delta:t=>stream.push(t),
       check:acceptance?async()=>{throw Error("验收受阻")}:undefined,
       model:async(_,__,___,____,delta)=>{
         delta?.("候选内容")
@@ -118,7 +117,7 @@ test("提前摘要只在接近阈值且明确启用时请求一次，保留当�
     const current=batch(call("java","run_tests",{goal:"test"}))
     let requests=0
     const run=new ContextRun(memory,{
-      precomputeSummary:mode!=="disabled",maxSteps:9,
+      precomputeSummary:mode!=="disabled",
       context:()=>({...contextBudget("demo",16000),keep:300,trigger:8000,autoPrune:false}),
       model:async(_,signal,__,meter)=>{
         if (!requests++) {

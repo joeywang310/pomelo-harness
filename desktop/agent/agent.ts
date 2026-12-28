@@ -26,7 +26,6 @@ export class Agent {
   private stopped = false
   private turn = ""
   private checkCommand?: string
-  private failedChecks = 0
   private active = new Map<string | undefined, Extract<Entry, { type: "tool" }>>()
   private tools?: Awaited<ReturnType<typeof workspace>>
 
@@ -79,10 +78,9 @@ export class Agent {
     this.stopped = false
     const selected = this.source.choices.includes(c.model) ? c.model : undefined
     const chosen = selected || this.source.choices[0]
-    const turnId = this.log.start(manual ? "手动压缩上下文" : text, this.source.name, chosen, c.mode, this.preset.maxSteps, check, !!manual)
+    const turnId = this.log.start(manual ? "手动压缩上下文" : text, this.source.name, chosen, c.mode, check, !!manual)
     this.turn = c.activeTurn = turnId
     this.checkCommand = check
-    this.failedChecks = 0
     if (!manual && !c.entries.length && c.title === "新会话") {
       c.title = titleOf(text)
     }
@@ -124,9 +122,9 @@ export class Agent {
           seed: this.library.contexts.seed(c.id),
           summaryTarget: target => this.library.summaryTarget(c.providerId ?? "@local",chosen,target),
           checkpoint: record => this.library.contexts.insert(c.id,record),
-          model, tools, maxSteps: this.preset.maxSteps, previous,
-          continuous:this.preset.continuous, retryTransient:this.preset.retryTransient,
-          limits: this.preset.limits, concurrency: this.preset.concurrency, review: this.preset.review,
+          model, tools, previous,
+          retryTransient:this.preset.retryTransient,
+          limits: this.preset.limits, concurrency: this.preset.concurrency,
           price: this.preset.prices?.find(p => p.providerId === c.providerId && p.model === chosen)?.price,
           extend: async (target, signal) => await this.wait({ action: "budget", target }, signal) === true,
           delta: chunk => {
@@ -192,7 +190,6 @@ export class Agent {
     } catch (error) {
       this.record({ type: "tool", name, ok: false, output: clip(String(error)) })
       signal.throwIfAborted()
-      if (++this.failedChecks >= 3) throw Error("验收连续失败三次，请检查测试输出。")
       return command + "\n" + String(error)
     }
   }

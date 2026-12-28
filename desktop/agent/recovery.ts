@@ -30,7 +30,7 @@ export function resumeDraft(report:Report) {
   const facts = {
     需求:prefix(report.prompt,12000),
     上次检查点:point && {
-      阶段:point.phase, 目标与上次复核:point.goals, 验收:point.acceptance, 复核:point.review,
+      阶段:point.phase, 目标:point.goals.map(({text})=>text), 验收:point.acceptance,
       请求:point.steps, 工具次数:point.tools, Token:point.tokens, 估算美元:point.costUSD,
       重试:point.retries, 重新规划:point.replans, 近期进展:point.milestones,
       历史证据:point.evidence

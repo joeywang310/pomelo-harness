@@ -1,3 +1,4 @@
+import { VisibleReads, type Coverage, type SearchLine } from "../../tools/files/sections"
 import type { Message } from "../../providers/model"
 import { renderOutput, estimate } from "../output/render"
 import type { OutputStore } from "../output/store"
@@ -26,11 +27,34 @@ const outputRef = /read_tool_output output_id=([a-f0-9-]{36})/
 const folded = new WeakSet<Message>()
 const readIdentities = new WeakMap<Message, string>()
 
-export function toolMessage({callId,ok,output,readIdentity,skipped,interrupted}: {
+const receipts=new WeakMap<Message,Coverage>()
+const searchReceipts=new WeakMap<Message,SearchLine[]>()
+export function visibleReads(turn:Turn) {
+  const result=new VisibleReads()
+  for (const m of turn.messages) {
+    for (const line of searchReceipts.get(m)??[]) {
+      const rows=result.matches.get(line.identity)??[]
+      rows.push(line)
+      result.matches.set(line.identity,rows)
+    }
+    const read=receipts.get(m)
+    if (!read?.lines.length) continue
+    const spans=result.get(read.key)??[]
+    spans.push(...read.lines)
+    result.set(read.key,spans)
+  }
+  return result
+}
+
+export function toolMessage({callId,ok,output,readIdentity,skipped,interrupted,coverage,matches}: {
+  coverage?:Coverage
+  matches?:SearchLine[]
   callId: string; ok: boolean; output: string; readIdentity?: string; skipped?: boolean; interrupted?: boolean
 }): Message {
   const message: Message = { role:"tool", tool_call_id:callId, content:JSON.stringify({ok,output, ...(skipped ? {skipped:true} : interrupted ? {interrupted:true} : {})}) }
   if (readIdentity) readIdentities.set(message,readIdentity)
+  if (ok && coverage) receipts.set(message,coverage)
+  if (ok && matches) searchReceipts.set(message,matches)
   return message
 }
 

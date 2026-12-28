@@ -29,10 +29,9 @@ function Checkpoint({point}:{point:NonNullable<Report["checkpoint"]>}) {
   const { steps, goals, milestones } = point
   return <>
     <h4>任务检查点 · {point.phase}</h4>
-    {point.stepLimit && <p>已用 {steps.main+steps.review+steps.summary} / {point.stepLimit} 步</p>}
-    <p>主请求 {steps.main} · 压缩 {steps.summary} · 复核 {steps.review} · 工具 {point.tools} · {point.tokens.toLocaleString()} Token
+    <p>主请求 {steps.main} · 压缩 {steps.summary} · 工具 {point.tools} · {point.tokens.toLocaleString()} Token
       {point.costUSD !== undefined && " · 约 $"+point.costUSD.toFixed(4)}</p>
-    <p>验收{outcomes[point.acceptance]} · 复核{outcomes[point.review]} · 重试 {point.retries} · 调整方案 {point.replans}</p>
+    <p>验收{outcomes[point.acceptance]} · 重试 {point.retries} · 调整方案 {point.replans}</p>
     {point.evidence && point.evidence.observations.length>0 && <details><summary>工具证据 · 最近 {point.evidence.observations.length} 项</summary>
       {point.evidence.observations.map((e,i)=><p key={i}>
         第 {e.step} 步 · {e.requestedName && e.requestedName+" → "}{e.name} · {e.location} {e.summary}
@@ -42,9 +41,7 @@ function Checkpoint({point}:{point:NonNullable<Report["checkpoint"]>}) {
       {!!point.evidence.pending.length && <pre>{point.evidence.pending.join("\n")}</pre>}
     </details>}
     {goals.length > 1 && <details open><summary>用户目标 · {goals.length}</summary>
-      {goals.map((goal,i)=><p key={i}><strong>{goal.status==="verified" ? "已复核" :
-        goal.status==="superseded" ? "已变更" : goal.evidence ? "待完成" : "未复核"}</strong> · {goal.text}
-        {goal.evidence && <><br/>{goal.evidence}</>}</p>)}
+      {goals.map((goal,i)=><p key={i}>{i+1}. {goal.text}</p>)}
     </details>}
     {!!milestones.length && <details><summary>近期进展</summary><pre>{milestones.join("\n")}</pre></details>}
   </>

@@ -12,7 +12,7 @@ test("steering precedes acceptance, follow-up starts a fresh budget", async () =
   // 在第一次推理尚未返回时插入两种输入。now 占用当前任务的第二步，later 从新任务的第一步开始。
   const inputs: string[] = []
   const session = new Session({
-    tools: new Map(), maxSteps: 2,
+    tools: new Map(),
     model: async history => {
       inputs.push(history.at(-1)!.content!)
       if (inputs.length === 1) {
@@ -29,11 +29,11 @@ test("steering precedes acceptance, follow-up starts a fresh budget", async () =
 test("a failed check feeds back and cannot loop forever", async () => {
   const inputs: string[] = []
   const session = new Session({
-    tools: new Map(), maxSteps: 2, check: async () => "tests failed",
+    tools: new Map(), check: async () => "tests failed",
     model: async history => { inputs.push(history.at(-1)!.content!); return done }
   }, "system")
-  await expect(session.submit("fix")).rejects.toThrow("budget")
-  expect(inputs).toEqual(["fix", "Acceptance check failed: tests failed"])
+  await expect(session.submit("fix")).rejects.toThrow("验收连续失败三次")
+  expect(inputs).toEqual(["fix", "Acceptance check failed: tests failed", "Acceptance check failed: tests failed"])
   expect(session.busy).toBeFalse()
 })
 

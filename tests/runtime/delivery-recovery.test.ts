@@ -87,21 +87,21 @@ test("malformed stop batches are discarded, one repair is metered and earlier wr
     return Response.json({choices:[{finish_reason:calls.length===1?"tool_calls":"stop",
       message:calls.length<3?call("write_file",{}):answer}]})
   })
-  await new Session({tools,model,maxSteps:3,emit:e=>events.push(e)},"test").submit("edit")
+  await new Session({tools,model,emit:e=>events.push(e)},"test").submit("edit")
   expect(writes).toBe(1)
   expect(calls[2]).toContain("No calls from that response ran")
   expect(events.filter(e=>e.type==="step")).toHaveLength(3)
 })
 
-test("empty stop recovery respects budget, and never retries filters or length limits", async () => {
-  for(const [finish,max,count] of [["stop",1,1],["stop",4,2],["content_filter",4,1],["length",4,1]] as const){
+test("empty stop recovery retries once, and never retries filters or length limits", async () => {
+  for(const [finish,count] of [["stop",2],["content_filter",1],["length",1]] as const){
     let requests=0
     const tools=new Map()
     const model=chatModel("https://example.org","test","",tools,async()=>{
       requests++
       return Response.json({choices:[{finish_reason:finish,message:{role:"assistant",content:null}}]})
     })
-    const failure=await new Session({tools,model,maxSteps:max},"test").submit("task").catch(e=>e)
+    const failure=await new Session({tools,model},"test").submit("task").catch(e=>e)
     expect(failure).toBeInstanceOf(Error)
     expect(failure instanceof InvalidStop).toBe(finish==="stop")
     expect(requests).toBe(count)
@@ -139,7 +139,7 @@ test("separate malformed replies can recover after progress, with at most three 
     // 只有以 tool_calls 正常结束的批次才能执行。
     return Response.json({choices:[{finish_reason:requests%2 ? "stop":"tool_calls",message:call("write_file",{})}]})
   })
-  await expect(new Session({tools,model,maxSteps:12},"test").submit("edit")).rejects.toThrow(InvalidStop)
+  await expect(new Session({tools,model},"test").submit("edit")).rejects.toThrow(InvalidStop)
   expect(requests).toBe(7)
   expect(writes).toBe(3)
 })

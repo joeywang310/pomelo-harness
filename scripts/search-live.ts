@@ -32,7 +32,7 @@ try {
     const { model } = await connect(tools)
     let answer = "", notices = 0, total = 0, steps = 0, estimated = false
     const session = new Session({
-      tools, model, maxSteps: 5, delta: () => {},
+      tools, model, delta: () => {},
       emit(e) {
         if (e.type === "done") answer = e.answer.trim()
         if (e.type === "call") attempts++

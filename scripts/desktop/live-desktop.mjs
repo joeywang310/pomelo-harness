@@ -35,7 +35,7 @@ async function connectDeepSeek(page) {
 }
 let app
 try {
-  if(saved)await installFixture(home,saved,{mode:"ask",maxSteps:20,review:env.POMELO_REVIEW==="1"})
+  if(saved)await installFixture(home,saved,{mode:"ask"})
   app=await launch()
   const p = await app.firstWindow()
   p.on("pageerror", e => console.error(e.message))

@@ -39,7 +39,7 @@ export async function workspace(root: string, policy: Policy = {}, extensions?:C
   for (const name of ["git_status", "git_diff"]) tools.get(name)!.lane = "read"
 
   // 计划是供用户查看的完整清单，每次更新都会替换上一版。它不会向 Session 的任务队列追加工作。
-  tools.set("update_plan", tool("Replace the visible task checklist. Use for multi-step work and update as you progress. At most one in_progress step. Explain removed steps in reason. Use unverified only for optional checks unavailable after edits, with reason. Actual test failures or unfinished implementation remain blocked. For superseded or unavailable commands supply reason and exact resolved keys or IDs from the completion check.",
+  tools.set("update_plan", tool("Replace the visible task checklist. Use for multi-step work and update as you progress. At most one in_progress step. Explain removed steps in reason. Use unverified only for optional checks unavailable after edits, with reason. Actual test failures or unfinished implementation remain blocked. For superseded probes supply reason and resolved IDs from runtime feedback.",
     z.strictObject({
       reason: z.string().trim().min(1).max(1500).optional(),
       resolved: z.array(z.string().min(1).max(32010)).max(32).optional(),

@@ -151,7 +151,7 @@ try {
   await mkdir(host,{mode:0o700})
   const root = join(temp,"fixture")
   await mkdir(root)
-  await installFixture(host,profile,{mode:"read",maxSteps:4})
+  await installFixture(host,profile,{mode:"read"})
   const db = new DatabaseSync(join(host,"sessions.sqlite"))
   try {
     db.exec("CREATE TABLE threads (id TEXT PRIMARY KEY,body TEXT NOT NULL)")

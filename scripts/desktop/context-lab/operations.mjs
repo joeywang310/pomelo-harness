@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { createTwoFilesPatch } from "diff"
 import { score } from "./recall.mjs"
 
-export const options={steps:16}
+export const options={}
 const hits=(r,name)=>r.tools.filter(t=>t.name===name&&t.state==="success").length
 function completed(s,r,names){
   s.check("任务完成",r.meta.status==="success",r.meta.error)

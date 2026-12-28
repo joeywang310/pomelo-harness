@@ -34,7 +34,7 @@ async function* frames(body: ReadableStream<Uint8Array>) {
   } finally { await reader.cancel().catch(() => {}) }
 }
 
-export async function readStream(response: Response, protocol: Protocol, emit?: Delta) {
+export async function readStream(response: Response, protocol: Protocol, emit?: Delta, activity?:()=>void) {
   let text = "", reasoning = "", finish = "", usage
   const calls = new Map<number, { id: string; type: "function"; function: { name: string; arguments: string } }>()
   const parts: object[] = []
@@ -51,6 +51,7 @@ export async function readStream(response: Response, protocol: Protocol, emit?: 
     for await (const data of frames(response.body!)) {
       if (data === "[DONE]") break
       const event = JSON.parse(data)
+      activity?.()
       if (event.error || event.type === "error") throw new StreamError()
       if (protocol === "responses") {
         if (event.type === "response.output_text.delta") visible(event.delta)

@@ -52,7 +52,7 @@ export async function isolated(cases, options, use) {
   }
   try {
     await mkdir(host,{mode:0o700})
-    const agent={mode:"read",maxSteps:options.steps??12,review:options.review??false,limits:options.limits}
+    const agent={mode:"read",limits:options.limits}
     if(replay) await writeFile(join(host,"providers.json"),JSON.stringify({profiles:[profile],defaultId:providerId,agent}),{mode:0o600,flag:"wx"})
     else await installFixture(host,profile,agent)
     const db=new DatabaseSync(join(host,"sessions.sqlite"))
@@ -96,7 +96,7 @@ export async function isolated(cases, options, use) {
         artifact=hash.digest("hex").slice(0,12)
       }
     }
-    const env={providerId,model,artifact,review:options.review??false,steps:options.steps??12,maxTokens:options.limits?.maxTokens,stream:profile.stream!==false,version:await app.evaluate(({app})=>app.getVersion()),
+    const env={providerId,model,artifact,maxTokens:options.limits?.maxTokens,stream:profile.stream!==false,version:await app.evaluate(({app})=>app.getVersion()),
       packaged:!!executablePath}
     await use({
       send,select,env,replay,get page(){return page},

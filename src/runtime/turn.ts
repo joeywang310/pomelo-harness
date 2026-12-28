@@ -1,14 +1,14 @@
-import { focusReview, projectReads, projectData } from "./project"
+import { focusReview, projectReads, projectData, projectExcerpt } from "./project"
 import { EvidenceLog } from "./evidence"
 import { TaskGoal, type Goal } from "./goals"
+import { ChangeRisk } from "./risk"
 import { ProgressTracker } from "./progress"
 import { ContextRun } from "./context/run"
 import type { ContextManager } from "./context/manager"
-import { toolMessage } from "./context/prune"
-import { Completion, reviewDecision } from "./completion"
-import { stageSize } from "./budget/profiles"
+import { toolMessage, visibleReads } from "./context/prune"
+import { Completion } from "./completion"
 import { TaskMeter } from "./budget/meter"
-import { renderOutput } from "./output/render"
+import { estimate, renderOutput } from "./output/render"
 import { schedule, Replan } from "./scheduler"
 import type { Event, Options } from "./session"
 
@@ -16,9 +16,8 @@ export interface TurnResult {
   turnId: string
   status: "completed" | "cancelled" | "failed"
   reason?: string
-  steps: { main: number; summary: number; review: number }
+  steps: { main: number; summary: number }
   acceptance: "none" | "pending" | "passed" | "failed"
-  review: "none" | "pending" | "passed" | "failed"
   verificationGap?: string
   pendingJobs: number
   partial?:string
@@ -27,12 +26,10 @@ export interface TurnResult {
 export interface TaskCheckpoint {
   evidence?: ReturnType<EvidenceLog["snapshot"]>
   elapsedMs?: number
-  stepLimit?: number
   turnId: string
   goals: Goal[]
   steps: TurnResult["steps"]
   acceptance: TurnResult["acceptance"]
-  review: TurnResult["review"]
   phase: string
   milestones: string[]
   tokens: number
@@ -69,9 +66,9 @@ export class TurnRuntime {
     const signal = this.controller.signal
     this.signal = duration ? AbortSignal.any([signal, AbortSignal.timeout(duration)]) : signal
     this.result = {
-      turnId:id, status:"failed", steps:{ main:0, summary:0, review:0 },
+      turnId:id, status:"failed", steps:{ main:0, summary:0 },
       acceptance:options.check && (options.hasCheck?.() ?? true) ? "pending" : "none",
-      review:"none", pendingJobs:0
+      pendingJobs:0
     }
   }
 
@@ -93,10 +90,10 @@ export class TurnRuntime {
       this.milestones.push("第 "+this.result.steps.main+" 次主请求 · "+phase)
       if (this.milestones.length > 8) this.milestones.shift()
     }
-    const { steps, acceptance, review } = this.result
+    const { steps, acceptance } = this.result
     this.options.emit?.({type:"task_checkpoint", checkpoint:{
-      turnId:this.id, goals:this.goal.snapshot(), steps:{...steps}, acceptance, review,
-      elapsedMs:Math.round(performance.now()-this.started),evidence:this.evidence.snapshot(),stepLimit:this.options.maxSteps ?? 12,
+      turnId:this.id, goals:this.goal.snapshot(), steps:{...steps}, acceptance,
+      elapsedMs:Math.round(performance.now()-this.started),evidence:this.evidence.snapshot(),
       phase, milestones:[...this.milestones], tokens:this.tokens, costUSD:this.costUSD, tools:this.tools, replans:this.replans, retries:this.retries
     }})
     if (announce) this.options.emit?.({type:"commentary",text:phase})
@@ -109,10 +106,10 @@ export class TurnRuntime {
       this.tools = event.stats.toolCalls
     }
     if (event.type === "step") {
-      this.result.steps[event.summary ? "summary" : event.review ? "review" : "main"]++
+      this.result.steps[event.summary ? "summary" : "main"]++
     }
     this.options.emit?.(event)
-    if (event.type === "step") this.save(event.summary ? "压缩上下文" : event.review ? "正在复核目标与交付证据" : "分析下一步")
+    if (event.type === "step") this.save(event.summary ? "压缩上下文" : "分析下一步")
     if (event.type === "recovering") {
       this.retries = event.attempt
       this.save("模型服务 HTTP "+event.status+"，"+event.delay/1000+" 秒后重试请求（"+event.attempt+"/2）",true)
@@ -157,11 +154,11 @@ export class TurnRuntime {
 
   private async loop(prompt: string) {
     const { id, signal, completion, emit } = this
-    const { tools, check, review, limits, price, extend } = this.options
+    const { tools, check, limits, price, extend } = this.options
     const meter = new TaskMeter(limits,price,extend,stats=>emit({type:"usage", stats}))
     const turn = this.memory.begin(prompt, id)
     const history = turn.messages
-    const needsReview = () => !!review && (completion.complex || this.goal.multiple)
+    const risk = new ChangeRisk()
     this.save()
     // $skill 是用户明确要求的读取，计入工具预算并留下回执。不能伪造模型工具调用或签名。
     const skills = tools.skillMentions?.(prompt)
@@ -184,7 +181,9 @@ export class TurnRuntime {
       const operation=AbortSignal.any([signal,this.batch.signal])
       const load=async (calls:typeof reads)=>{
         await meter.tools(calls.length,signal)
-        return schedule(calls,tools,operation,emit,this.options.concurrency,id)
+        return schedule(calls,tools,operation,event=>{
+          emit?.(event.type==="tool" ? {...event,sentTokens:estimate(projectExcerpt(event))} : event)
+        },this.options.concurrency,id)
       }
       const split=reads.some(c=>c.function.name==="review_context") ? reads.findIndex(c=>c.function.name==="repo_map") : -1
       const results=await load(split>0?reads.splice(0,split):reads)
@@ -200,22 +199,21 @@ export class TurnRuntime {
         preloaded=results.some(r=>r.ok)
       }
     }
-    const ceiling = this.options.maxSteps ?? 12
     const projectGuidance = tools.has("run_tests") ? [
       preloaded ? "Use the read-only project excerpts already supplied. Request missing details only. For code_nav check candidates in source." :
-      "Maven project. First batch: project_info and review_context (include path for a design doc). Use section to jump to acceptance criteria.",
-      "For Java implementation, start with a narrow grep over *.java using domain terms and context. Prefer grep and read_file over serial shell searches and dumps. Read design docs only for specific gaps or when requested. Stop exploring once the owner, callers and tests are clear.",
+      "Use project_info for missing Maven or module details and review_context for reviews only.",
+      "For Java, read known paths directly or locate symbols with narrow grep. Batch related line ranges. Stop exploring once the owner, callers and tests are clear.",
       tools.has("code_nav") ? "Consult repo_map and code_nav for missing Java symbols. Syntax candidates are not proof. diagnostics checks changed paths." : "",
-      'For compilation/testing use run_tests instead of shell. Select related tests up front and run them together once per change in the SAME module: {"goal":"test","module":"module-dir","test":"FirstTest,SecondTest#method"}. It includes -am and handles upstream modules with no matching tests. Use test_results with runId for logs.',
+      'Follow user-specified test commands. Otherwise prefer run_tests for Maven. Group related tests per module: {"goal":"test","module":"module-dir","test":"FirstTest,SecondTest#method"}. Use test_results with runId for logs.',
       "Check affected downstream modules. Never change POMs just to select a test. Report exit code and actual executed count. If project_info shows no runner, do not probe the entire disk. Use feasible local alternatives and disclose the gap. For review-only, a failed build is a finding. Finish the review and mark review steps completed."
     ].filter(Boolean).join("\n") : undefined
-    // 保留供应商的流式传输，待验收或复核的候选只在通过后发布一次。
+    // 保留供应商的流式传输，待验收的候选只在通过后发布一次。
     const delta=this.options.delta
     const invocation = { ...this.options, emit, projectGuidance,
       delta:delta && ((chunk:string)=>{
-        if (!needsReview() && this.result.acceptance==="none" && !completion.verifying && !completion.requiresCheck)
+        if (this.result.acceptance==="none" && !completion.verifying && !completion.requiresCheck)
           delta(chunk)
-      }), hardCeiling:ceiling, maxSteps:this.options.continuous ? Math.min(stageSize,ceiling) : ceiling }
+      }) }
     const run = new ContextRun(this.memory,invocation,meter,signal,()=>{
       if (this.steering.length) run.reminder = undefined
       if (this.batch.signal.aborted) this.batch = new AbortController()
@@ -224,35 +222,19 @@ export class TurnRuntime {
         history.push({ role:"user", content })
         turn.prompts?.push(content)
       }
-    },needsReview)
-    const retry = (reason: string, source: "completion" | "check" | "review" = "completion") => {
+    })
+    const retry = (reason: string, source: "completion" | "check" = "completion") => {
       const message = renderOutput("acceptance", reason, 4000, tools.outputs, { owner:id })
       emit({ type: "retry", reason: message, source })
-      history.push({ role: "user", content: message })
+      const delivery = source!=="check" && risk.active
+        ? "\nAfter correcting this, deliver one self-contained answer to the original request, including verification and unverified scope. Earlier drafts were hidden." : ""
+      history.push({ role: "user", content: message+delivery })
     }
 
-    // 只有跨过当前阶段的请求需要确认。最后一个名额可以直接交付，也可以用于复核。
-    const nextStage = async () => {
-      const next = Math.min(ceiling,invocation.maxSteps+stageSize)
-      this.save("等待确认下一阶段预算",true)
-      const question = [this.evidence.describe(),"本任务累计已用 "+invocation.maxSteps+" 步，已申请 "+this.tools+" 次工具调用。继续至 "+next+" 步（总上限 "+ceiling+" 步）？"].filter(Boolean).join("\n")
-      if (!extend || !await extend(question,signal)) throw Error("未获下一阶段预算授权，任务已停止。")
-      signal.throwIfAborted()
-      invocation.maxSteps = next
-    }
-
-    let auditedEdit = false, warned = false
+    let failedChecks = 0
+    let auditedEdit = false, suggestedRanges = false
     while (true) {
       if (this.result.acceptance === "passed") this.result.acceptance = "pending"
-      if (!run.remaining && invocation.maxSteps < ceiling) await nextStage()
-      if (!warned && run.remaining<=Math.ceil(ceiling/4) && invocation.maxSteps===ceiling && ceiling>=4) {
-        warned=true
-        this.save("剩余 "+run.remaining+" 步，优先验证和交付",true)
-      }
-      if (needsReview()) {
-        this.result.review = "pending"
-        if (run.remaining < 2 && invocation.maxSteps === ceiling) throw Error("Step budget · 额度不足，尚未执行模型复核。")
-      }
       const warning = meter.warning()
       if (warning) history.push({ role: "user", content: "[Runtime] " + warning })
       const reply = await run.request(turn)
@@ -266,7 +248,8 @@ export class TurnRuntime {
           catch (error) { if (!(error instanceof Replan)) throw error }
         }
         history.push(reply)
-        const pending = schedule(calls, tools, operation, emit, this.options.concurrency, id, this.tracker)
+        const visible = visibleReads(turn)
+        const pending = schedule(calls, tools, operation, emit, this.options.concurrency, id, this.tracker, visible)
         // 有累计用量限制时仍按需串行压缩，防止预请求占用交付预算或触发并发审批。
         const prepare = invocation.precomputeSummary && !limits?.maxTokens && !limits?.maxCostUSD &&
           !operation.aborted && calls.length === 1 && calls[0].function.name === "run_tests" && tools.has("run_tests")
@@ -274,10 +257,11 @@ export class TurnRuntime {
         const results = summary ? await pending.finally(() => summary) : await pending
         for (const result of results) {
           history.push(toolMessage(result))
-          this.evidence.observe(result,this.result.steps.main+this.result.steps.summary+this.result.steps.review)
+          this.evidence.observe(result,this.result.steps.main+this.result.steps.summary)
           completion.observe(result)
         }
         signal.throwIfAborted()
+        const boundary=risk.observe(results,turn.prompts??[prompt])
         if (!this.steering.length) {
           const advice = this.tracker.inspect(results)
           if (advice) {
@@ -291,18 +275,32 @@ export class TurnRuntime {
               auditedEdit = true
               run.reminder = "Check the first edit against the original failure. Trace another caller and a nearby counterexample where relevant. Verify the public contract and the changed function directly. Prefer focused checks with existing dependencies."
             }
-            if (failures && results.some(r => r.name === "shell" && !r.ok && !r.refused && !r.skipped)) {
-              run.reminder = [run.reminder, "Diagnose the exit before retrying. If an optional check cannot run, use a feasible alternative and record unverified with reason in update_plan. Preserve real test failures."].filter(Boolean).join(" ")
-            }
+            const shellAdvice=failures && completion.shellAdvice(results)
+            if (shellAdvice) run.reminder=[run.reminder,shellAdvice].filter(Boolean).join(" ")
             if (changes) this.save("已执行 "+changes+" 项文件操作，继续核对结果", true)
             else if (failures) this.save("有 "+failures+" 项工具调用失败，正在检查原因",true)
             else this.save("本批已返回 "+results.length+" 项工具结果",this.result.steps.main % 5 === 0)
+          }
+          // 连续翻页时给一次就地示例。只建议尚未读取的区间，避免为示范额外发请求。
+          if (!suggestedRanges && results.some(({coverage,args})=>{
+            const page=args as {ranges?:unknown;refresh?:boolean;column?:number;snapshot?:string}
+            return coverage && visible.has(coverage.key) && !page.ranges && !page.refresh && !page.column && !page.snapshot
+          })) {
+            suggestedRanges=true
+            run.reminder=[run.reminder,'Same file revisited. Reuse prior lines. If more blocks are needed, combine them in ONE read_file using ranges:[{"start":10,"end":25},{"start":70,"end":85}] with actual target lines, without offset/limit.'].filter(Boolean).join(" ")
+          }
+          if (boundary) run.reminder=[run.reminder,boundary].filter(Boolean).join(" ")
+          // 当前工具批次刚完成，尚未发给模型。一次写入建议，后续请求保持同一前缀。
+          const receipt=history.at(-1)
+          if (run.reminder && receipt?.role==="tool") {
+            receipt.content=JSON.stringify({...JSON.parse(receipt.content),runtime:"[Runtime] "+run.reminder})
+            run.reminder=undefined
           }
         }
         continue
       }
 
-      // 候选回答不会提前显示。先做本地检查，再跑用户指定的命令，最后才消耗额外的复核请求。
+      // 交付前只检查已记录的执行结果和用户指定的验收命令。
       history.push(reply)
       if (this.steering.length) continue
       const answer = reply.content ?? ""
@@ -343,37 +341,16 @@ export class TurnRuntime {
       }
       // 失败证据先入历史，再在下一主请求边界收取插话。
       if (reason !== undefined) {
+        // 自定义验收器也需要有界重试，避免不断提交同一个未通过的答案。
+        if (++failedChecks >= 3) throw Error("验收连续失败三次，请检查测试输出。")
         retry("Acceptance check failed: " + reason, "check")
         continue
       }
 
+      failedChecks = 0
       if (this.steering.length) continue
-      if (needsReview()) {
-        if (!run.remaining && invocation.maxSteps < ceiling) await nextStage()
-        if (this.steering.length) continue
-        const indexed = this.goal.multiple
-        const assessment = await run.request(turn,{ check:this.result.acceptance === "passed",
-          goals:indexed ? this.goal.instructions() : undefined })
-        if (this.steering.length) continue
-        this.result.review = "failed"
-        if (assessment.tool_calls?.length) throw Error("复核期间禁止调用工具。")
-        const result = reviewDecision(assessment.content ?? "")
-        if (result.status === "blocked") throw Error("任务受阻：" + result.reason)
-        if (result.status === "needs_user" && !tools.has("ask_user")) throw Error("需要用户确认：" + result.reason)
-        if (result.status !== "completed") {
-          if (indexed && result.status==="incomplete") this.goal.inspect(assessment.content ?? "")
-          retry(completion.retry((result.status === "needs_user" ? "Use ask_user: " : "") + result.reason), "review")
-          continue
-        }
-        const gap = indexed && this.goal.inspect(assessment.content ?? "")
-        if (gap) {
-          retry(completion.retry(gap), "review")
-          continue
-        }
-        this.result.review = "passed"
-      }
-      // 验收或模型复核可能持续很久。后台命令若在这段期间失败，候选答案也要退回。
-      if (check || needsReview() || completion.running) this.evidence.invalidate(await completion.refresh(tools,signal))
+      // 验收期间后台命令也可能失败，交付前再次检查结果。
+      if (check || completion.running) this.evidence.invalidate(await completion.refresh(tools,signal))
       const lateFailure = completion.inspect()
       if (lateFailure) {
         retry(completion.retry(lateFailure))

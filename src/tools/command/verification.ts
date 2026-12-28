@@ -2,6 +2,12 @@ import { existsSync } from "node:fs"
 import { delimiter, resolve } from "node:path"
 import { environment } from "./child"
 
+// 在工具输出裁剪之前检查 JUnit / Surefire 的失败汇总。仅用于保留非零退出，
+// 不把任意命令打印的成功文本当作验证通过。
+export function failedTests(output:string) {
+  return /^[ \t]*(?:\[ERROR\][ \t]*)?Tests run:\s*\d+,\s*Failures:\s*(?:[1-9]\d*\b|0,\s*Errors:\s*[1-9]\d*\b)/im.test(output)
+}
+
 // 必须有真实的 exit 127 和 PATH 缺失证据。仅允许一个直接执行的命令。
 // 单引号里的测试匹配表达式是字面量。复合命令、重定向和替换一律不能自动降级。
 export function missingTestRunner(command:string, cwd:string) {

@@ -99,13 +99,16 @@ export class ContextManager {
   }
 
   // 判定点位于适配器完成协议转换之后、发送 HTTP 与申请累计额度之前。
-  stage(input: number, policy: ContextBudget, warmPrefix = false) {
+  stage(input: number, policy: ContextBudget, warmPrefix = false, lastReported?:number) {
     const trigger = policy.autoCompact ? policy.trigger : policy.inputLimit
     if (!policy.autoPrune) return
     if (input < Math.min(trigger, policy.window * 0.60)) {
       // 上次实际命中至少八成时，合并早期清理，避免频繁改写长前缀。
       // 达到窗口压力线后仍按原策略清理。任务累计 Token 限额始终按完整输入计算。
-      if (input<this.nextReadCleanup || warmPrefix && input<80_000) return
+      // 代码的本地估算可能高于实际分词。热缓存下再核对上一轮实测，最多推迟到
+      // 估算 120k。窗口压力、压缩和模型输入限制仍按保守估算独立执行。
+      if (input<this.nextReadCleanup) return
+      if (warmPrefix && (input<80_000 || lastReported!=null && lastReported<80_000 && input<120_000)) return
       this.nextReadCleanup=input+8000
       return "long"
     }
@@ -113,8 +116,8 @@ export class ContextManager {
   }
 
   // 先规划，生成并验证成功、持久化成功后才能调用 apply。期间插话停在 Session 的队列。
-  plan(policy: ContextBudget, reason: Reason, active?: Turn, checking = false) {
-    const completed = checking ? [] : active ? this.turns.slice(0,-1) : this.turns
+  plan(policy: ContextBudget, reason: Reason, active?: Turn) {
+    const completed = active ? this.turns.slice(0,-1) : this.turns
     const count = prefixCount(completed,policy,reason)
     const covered = completed.slice(0,count)
     const prior = active && this.partials.get(active.id)

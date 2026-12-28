@@ -254,10 +254,10 @@ function portion(value: string, tokens: number) {
 // 分段在摘要请求中进行，原始协议消息的裁剪只能由 manager 在完整工具批次边界进行。
 // 发出下一段前计算上一次生成的摘要占用，禁止把超长原文静默截掉。
 export async function summarize(text: string, previous: Summary | undefined, focus: string, maxInput: number,
-  ask: (input: Message[]) => Promise<Summary>, availableSteps = 8, partial = false) {
-  const maxSegments = Math.min(8, availableSteps)
+  ask: (input: Message[]) => Promise<Summary>, segmentLimit = 8, partial = false) {
+  const maxSegments = Math.min(8, segmentLimit)
   const limit = () => new InvalidSummary(maxSegments < 8
-    ? "剩余步数不足以完成分段压缩，原始上下文已保留。"
+    ? "已达到本次压缩的分段上限，原始上下文已保留。"
     : "历史过长，一次压缩最多分 8 段。请换用更大窗口的压缩模型。")
   const makeInput = (segment:number, prior?: Summary, continuationOf?: string): Message[] => [
     {role:"system",content:partial ? toolPrompt : prompt},

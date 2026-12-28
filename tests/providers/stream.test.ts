@@ -153,3 +153,34 @@ test("流式参数分片缺失时中止，后续文字不能补成一次 Claude 
   ])
   await expect(reply).rejects.toThrow("中断")
 })
+
+test("完整 SSE 数据帧刷新等待时间，心跳和隐藏字段不会进入用户输出", async()=>{
+  const {readStream}=await import("../../src/providers/stream")
+  const events=[
+    {choices:[{delta:{reasoning_content:"private"}}]},
+    {choices:[{delta:{content:"完成"},finish_reason:"stop"}]},
+    {choices:[],usage:{total_tokens:45}}
+  ]
+  const response=new Response(": heartbeat\n\n"+events.map(e=>"data: "+JSON.stringify(e)+"\n\n").join("")+"data: [DONE]\n\n")
+  let count=0
+  const chunks:string[]=[]
+  await readStream(response,"openai",s=>chunks.push(s),()=>count++)
+  expect(count).toBe(3)
+  expect(chunks).toEqual(["完成"])
+})
+
+test("长响应期间用户停止仍立即中止请求，不会自动重发",async()=>{
+  const {postModel}=await import("../../src/providers/model")
+  for (const stream of [false,true]) {
+    let requests=0
+    const controller=new AbortController()
+    const result=postModel("https://example.invalid",{}, {},controller.signal,async (_,init)=>{
+      requests++
+      controller.abort(Error("用户停止"))
+      init.signal!.throwIfAborted()
+      throw Error("signal was not forwarded")
+    },undefined,undefined,"openai",stream ? ()=>{} : undefined)
+    await expect(result).rejects.toThrow("用户停止")
+    expect(requests).toBe(1)
+  }
+})

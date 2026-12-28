@@ -34,7 +34,11 @@ export type ToolCall = NonNullable<Reply["tool_calls"]>[number]
 export type Lane = "read" | "search" | "network" | "exclusive"
 
 // 后台命令启动后可能晚于工具返回才退出。完成度检查只持有状态引用，不保留日志或进程句柄。
-export type CommandState = Readonly<{ command: string; status: string; verification?: boolean; id?: string; missingRunner?: boolean; build?:import("../runtime/evidence").Observation }>
+export type CommandState = Readonly<{
+  command:string; status:string; verification?:boolean; id?:string
+  missingRunner?:boolean; lookupMiss?:boolean; failedTests?:boolean
+  build?:import("../runtime/evidence").Observation
+}>
 export type TrackCommand = (state: CommandState) => void
 
 // 仅供本地去重使用。每次读取单独记录版本，避免并行调用互相覆盖。
@@ -86,7 +90,11 @@ export async function postModel(url: string, headers: Record<string, string>, pa
       payload = { ...payload, max_completion_tokens: cap }
     } else payload = { ...payload, max_tokens: cap }
   }
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(120_000)])
+  // 长推理的非流式请求可能要等到最后才有正文。给单次请求留出 5 分钟，
+  // 流式请求额外检查连续 120 秒无数据。用户停止、任务预算始终优先，不自动重发。
+  const idle = new AbortController()
+  const deadline = AbortSignal.any([signal, idle.signal, AbortSignal.timeout(300_000)])
+  const timer = delta ? setTimeout(()=>idle.abort(),120_000) : undefined
   const report = observe && traceRequest(observe, url, headers, payload)
   let response: Response | undefined
   let data: unknown
@@ -103,14 +111,15 @@ export async function postModel(url: string, headers: Record<string, string>, pa
     headersMs = Math.round(performance.now() - start)
     if (response.ok) {
       data = response.headers.get("content-type")?.includes("text/event-stream")
-        ? await readStream(response, protocol, delta) : await response.json()
+        ? await readStream(response, protocol, delta, ()=>timer?.refresh()) : await response.json()
       requestMs = Math.round(performance.now() - start)
       usage = meter?.record(data)
       return data
     }
   } catch (error) {
     signal.throwIfAborted()
-    if (deadline.aborted) throw Error("模型请求超过 120 秒，请检查网络或稍后重试。")
+    if (idle.signal.aborted) throw Error("模型连续 120 秒没有返回流式数据，请检查网络或稍后重试。")
+    if (deadline.aborted) throw Error("模型请求超过 300 秒，请检查网络或稍后重试。")
     if (error instanceof StreamError) throw error
     if (error instanceof SyntaxError) throw Error("模型返回的内容不是有效 JSON，请检查服务地址和接口协议。")
     const failure = error as { code?: string; cause?: { code?: string } }
@@ -121,7 +130,10 @@ export async function postModel(url: string, headers: Record<string, string>, pa
     }
     if (code === "ECONNREFUSED") throw Error("模型服务拒绝连接，请检查服务是否启动以及端口是否正确。")
     throw Error("无法连接模型服务，请检查网络、服务地址和证书。")
-  } finally { report?.(response, data, signal.aborted, usage, headersMs, requestMs ?? Math.round(performance.now() - start)) }
+  } finally {
+    clearTimeout(timer)
+    report?.(response, data, signal.aborted, usage, headersMs, requestMs ?? Math.round(performance.now() - start))
+  }
   const status = response.status
   // 只映射已知错误，网关原文可能回显请求或凭据。
   if ([400,403,413,422,429].includes(status)) {
@@ -179,7 +191,7 @@ export function chatModel(base: string, model: string, key: string, tools: Map<s
   const response = z.object({ choices: z.array(z.object({ finish_reason: z.string(), message: assistant })).min(1) })
   return async (messages, signal, observe, meter, delta) => {
     const headers: Record<string, string> = key ? { Authorization: "Bearer " + key } : {}
-    const data = await postModel(url, headers, { model, messages, tools: meter?.review || meter?.noTools || !definitions.length ? undefined : definitions }, signal, http, observe, meter, "openai", delta)
+    const data = await postModel(url, headers, { model, messages, tools: meter?.noTools || !definitions.length ? undefined : definitions }, signal, http, observe, meter, "openai", delta)
     const parsed = response.safeParse(data)
     if (!parsed.success) throw Error("模型返回格式异常，请检查是否支持 OpenAI Chat Completions。")
     const { finish_reason, message: reply } = parsed.data.choices[0]

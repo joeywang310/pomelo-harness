@@ -1,4 +1,3 @@
-import { profiles, stageSize } from "../../../src/runtime/budget/profiles"
 import { useState } from "react"
 import type { View } from "../../protocol"
 import type { Preset } from "../../settings/providers"
@@ -39,11 +38,8 @@ export function AgentPreset({ view }: { view: View }) {
     jdtlsHome:project?.jdtlsHome ?? "",jdtlsJavaHome:project?.jdtlsJavaHome ?? "",
     disablePreload:!!project?.disablePreload,online:!!project?.online,disableIndex:!!project?.disableIndex})
   const [mode, change] = useState(initial.mode)
-  const [steps, edit] = useState(String(initial.maxSteps))
   const [parallel, setParallel] = useState(String(initial.concurrency ?? 4))
-  const [continuous, setContinuous] = useState(!!initial.continuous)
   const [retry, setRetry] = useState(!!initial.retryTransient)
-  const [review, setReview] = useState(!!initial.review)
   const [limits, setLimits] = useState(() => Object.fromEntries(limitFields.map(([key]) => {
     const value = initial.limits?.[key]
     return [key, value ? String(key === "maxDurationMs" ? value / 1000 : value) : ""]
@@ -79,9 +75,9 @@ export function AgentPreset({ view }: { view: View }) {
       }
       const agent = {
         javaProjects: javaProjects.length ? javaProjects : undefined,
-        mode, maxSteps: Number(steps), concurrency: Number(parallel) === 4 ? undefined : Number(parallel),
-        continuous: continuous || undefined, retryTransient: retry || undefined,
-        review: review || undefined, limits: Object.keys(values).length ? values : undefined,
+        mode, concurrency: Number(parallel) === 4 ? undefined : Number(parallel),
+        retryTransient: retry || undefined,
+        limits: Object.keys(values).length ? values : undefined,
         prices: prices.length ? prices : undefined
       }
       if (await send({ type: "settings", input: { action: "agent", agent } }) !== undefined) toast("已保存 Agent 预设")
@@ -97,24 +93,11 @@ export function AgentPreset({ view }: { view: View }) {
         onClick={() => change(value)}>{modes[value].label}</button>)}
     </div>
     {mode === "full" && <p className="danger">新会话可直接联网、读写项目内外的文件、执行本机命令和验收。请仅用于可信项目。</p>}
-    <h3>执行与验收</h3>
-    <p>多模块开发建议选深入 80 步。最后一次请求用于交付，模型复核需单独勾选。预算不足时保留阶段结果。</p>
-    <div className="theme-options">
-      {Object.values(profiles).map(p => <button key={p.label} type="button"
-        aria-pressed={Number(steps) === p.maxSteps && continuous === p.continuous}
-        onClick={() => { edit(String(p.maxSteps)); setContinuous(p.continuous) }}>
-        {p.label} · {p.maxSteps} 步</button>)}
-    </div>
-    {continuous && <p>每 {stageSize} 步确认是否继续，达到最大推理步数后停止。</p>}
+    <h3>工具与重试</h3>
     <div className="budget-grid">
-      <label>最大推理步数<input id="limit" className="field" value={steps} onChange={e => edit(e.target.value)}
-        required type="number" min={1} max={128}/></label>
       <label>只读工具并发数<input className="field" value={parallel} onChange={e => setParallel(e.target.value)}
         required type="number" min={1} max={16}/></label>
     </div>
-    <label className="choice"><input type="checkbox" checked={review} onChange={e => setReview(e.target.checked)}/>
-      复杂任务交付前让模型复核（可选，额外计费）</label>
-    {review && <p>多个目标、两项以上计划或至少两次工具操作会触发复核。复核期间暂存答复，通过后显示。关闭后仍会检查完成度和指定验收命令。</p>}
     <label className="choice"><input type="checkbox" checked={retry} onChange={e => setRetry(e.target.checked)}/>
       短期限流或服务暂不可用时重试模型请求（每任务最多两次，可能额外计费）</label>
     <h3>每项任务的预算</h3>

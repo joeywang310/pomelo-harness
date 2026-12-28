@@ -31,8 +31,8 @@ test("验收失败期间的插话不会冲掉失败证据或提前交付", async
     expect(history.at(-1)!.filter(v=>v.includes("failed: bad"))).toHaveLength(Number(fail))
     expect(events.filter(e=>e.type==="done")).toEqual([{type:"done",answer:"draft"+history.length}])
     expect(events.filter(e=>e.type==="turn_ended").map(e=>e.result)).toEqual([{
-      turnId:"A",status:"completed",acceptance:"passed",review:"none",pendingJobs:0,
-      steps:{main:history.length,review:0,summary:0}
+      turnId:"A",status:"completed",acceptance:"passed",pendingJobs:0,
+      steps:{main:history.length,summary:0}
     }])
   }
 })
@@ -81,7 +81,7 @@ test("请求返回前重判使整批失效，过期任务不能控制下一项",
 test("取消或失败后交互队列暂停，显式恢复，每个任务只发一次终态",async()=>{
   for (const cancel of [true,false]) {
     const results:TurnResult[] = []
-    const s = new Session({tools:new Map(),pauseOnError:true,maxSteps:1,
+    const s = new Session({tools:new Map(),pauseOnError:true,
       emit:e=>{if(e.type==="turn_ended")results.push(e.result)},
       model:async h=>{
         if (h.at(-1)?.content==="first") {
@@ -124,15 +124,6 @@ test("后台验证等待实际退出，错误退出码返回模型，常驻服�
       }
     } finally { session.dispose() }
   }
-})
-
-test("复核额度不足时不会把候选答案记为交付",async()=>{
-  const events:Event[]=[]
-  const s=new Session({tools:await workspace("."),review:true,maxSteps:2,emit:e=>events.push(e),
-    model:async h=>h.length===2 ? batch(["read_file",{path:"package.json"}],["read_file",{path:"README.md"}]) : answer("draft")},"sys")
-  await expect(s.submit("go")).rejects.toThrow("尚未执行模型复核")
-  expect(events.filter(e=>e.type==="turn_ended")[0].result.review).toBe("pending")
-  expect(events.some(e=>e.type==="done")).toBeFalse()
 })
 
 test("后台验证通过才发布，等待期间可取消，进程随后清理",async()=>{

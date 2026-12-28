@@ -8,8 +8,6 @@ const count = (value: number, max?: number) => value.toLocaleString() + (max ? "
 export function Activity({ chat }: { chat: Thread }) {
   const { running, stats: s } = chat
   if (!s && !running?.length) return null
-  const task=chat.entries.findLast(e=>e.type==="user" && e.turnId)
-  const limit=task?.type==="user" ? task.checkpoint?.stepLimit : undefined
   return <div className="activity">
     {!!running?.length && <div className="running-commands">
       {running.map(job => <div key={job.id}>
@@ -21,7 +19,6 @@ export function Activity({ chat }: { chat: Thread }) {
     </div>}
     {s && <details className="meter">
       <summary>
-        {limit && <span className="truncate">步数 {count(chat.step,limit)}</span>}
         <span className="truncate">{s.estimated ? "约 " : ""}{count(s.total, s.limits.maxTokens)} Tokens</span>
         <span className="truncate">{s.costUSD === undefined ? "费用未知" : "≈ $" + Number(s.costUSD.toFixed(6)) +
           (s.limits.maxCostUSD ? " / $" + s.limits.maxCostUSD : "")}</span>

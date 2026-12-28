@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises"
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { terminal } from "../../src/cli/terminal"
@@ -39,6 +39,35 @@ test("piped input is processed even if supplied before startup; defaults are rea
     expect(calls).not.toContain("shell")
   } finally { server.stop(true) }
 })
+
+test("CLI keeps tools and the original prompt across former request limits, then delivers once", async () => {
+  const cwd=await mkdtemp(join(tmpdir(),"pomelo-long-cli-"))
+  await writeFile(join(cwd,"pages"),Array.from({length:130},(_,i)=>"page "+(i+1)).join("\n"))
+  let requests=0
+  const missing:number[]=[],wrongPage:number[]=[]
+  const server=Bun.serve({hostname:"127.0.0.1",port:0,async fetch(req){
+    const body=await req.json() as {tools?:unknown[];messages:{role:string;content:string}[]}
+    const n=++requests
+    if (!body.tools?.length || body.messages[1]?.content!=="read pages") missing.push(n)
+    const last=body.messages.at(-1)!
+    if (n>1 && (last.role!=="tool" || !last.content.includes("page "+(n-1)))) wrongPage.push(n)
+    if (n>=131) return completion("finished")
+    const call={id:"r"+n,type:"function",function:{name:"read_file",arguments:JSON.stringify({path:"pages",offset:n,limit:1})}}
+    return Response.json({choices:[{finish_reason:"tool_calls",message:{role:"assistant",content:null,tool_calls:[call]}}]})
+  }})
+  try {
+    const result=await cli(server.url.href,["--cwd",cwd,"--context-window","200000","-p","read pages"])
+    expect(result.code).toBe(0)
+    expect(result.out.trim()).toBe("finished")
+    expect(result.err).toMatch(/工具返回约 (\d+) Token（含预读摘要）· read_file=\1/)
+    expect(requests).toBe(131)
+    expect(missing).toEqual([])
+    expect(wrongPage).toEqual([])
+  } finally {
+    server.stop(true)
+    await rm(cwd,{recursive:true,force:true})
+  }
+},15000)
 
 test("a failed CLI check drives an additional tool call, then validates the written file", async () => {
   // 第一轮谎报完成，第二轮补写文件，第三轮才通过验收。stdout 只应包含最后一次回答。
@@ -146,13 +175,13 @@ test("CLI tool opt-ins and budget validation happen before any remote side effec
     })
   } })
   try {
-    for (const flags of [["--read-only", "--allow-web"], ["--max-tokens", "50"], ["--concurrency", "0"], ["--profile", "unknown"],
+    for (const flags of [["--read-only", "--allow-web"], ["--max-tokens", "50"], ["--concurrency", "0"], ["--profile", "quick"], ["--max-steps","32"], ["--review"], ["--review-on-risk"],
       ["--max-cost", "1"], ["--price-input", "-2", "--price-output", "1"]]) {
       const result = await cli(server.url.href, [...flags, "-p", "go"])
       expect(result.code).toBe(1)
     }
     expect(requests).toHaveLength(0)
-    const { out, err, code } = await cli(server.url.href, ["--profile","quick","--retry-transient","--allow-web", "--concurrency", "2", "--max-cost", "1",
+    const { out, err, code } = await cli(server.url.href, ["--retry-transient","--allow-web", "--concurrency", "2", "--max-cost", "1",
       "--price-input", "2", "--price-output", "4", "-p", "go"])
     expect(code).toBe(0)
     expect(out.trim()).toBe("web ready")

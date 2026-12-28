@@ -11,14 +11,14 @@ import { randomBytes, randomUUID, subtle } from "node:crypto"
 import { join } from "node:path"
 import { z } from "zod"
 import { customProvider, listModels } from "../../src/providers/catalog"
-import { defaultAgent, agentPreset, endpoint, profile, searchProfile, type Config, type PrivateProfile } from "./providers"
+import { defaultAgent, storedAgent, endpoint, profile, searchProfile, type Config, type PrivateProfile } from "./providers"
 import type { Input } from "../protocol"
 
 const schema = z.strictObject({
   extensions: storedExtensions.optional(),
   search: searchProfile.optional(),
   profiles: z.array(profile.extend({ linked: z.boolean().optional(), keyRef: z.string().uuid().optional() })),
-  defaultId: z.string(), agent: agentPreset
+  defaultId: z.string(), agent: storedAgent
 })
 type Operation = Extract<Input, { type: "init" | "settings" }>
 type Request = (input: Input) => Promise<string>

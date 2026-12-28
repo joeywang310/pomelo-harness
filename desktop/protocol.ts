@@ -134,12 +134,12 @@ export interface LogItem {
   version?: string
   verdict?: Verdict
   diagnostics?: {
-    manual: boolean; maxSteps: number; recoveries: number; backoffMs: number
+    manual: boolean; recoveries: number; backoffMs: number
     folded: number; savedTokens: number; compactions: number; goals?: number
-    review?: "none" | "pending" | "passed" | "failed"
     pendingJobs?: number
   }
   checkConfigured?: boolean
+  /** 仅识别旧版会话日志中的复核请求。 */
   review?: boolean
   compact?: boolean
   usage?: RequestUsage

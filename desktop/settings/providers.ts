@@ -21,9 +21,9 @@ const modelId = z.string().trim().min(1).max(200).regex(/^[^\s\x00-\x1f\x7f]+$/)
 export const permission = z.enum(["read", "ask", "full"])
 // 新字段全部可选，旧版 providers.json 可以直接读取。单价按供应商和模型组合匹配。
 export const agentPreset = z.strictObject({
-  mode: permission, maxSteps: z.int().min(1).max(128),
-  concurrency: z.int().min(1).max(16).optional(), review: z.boolean().optional(),
-  continuous: z.boolean().optional(), retryTransient: z.boolean().optional(),
+  mode: permission,
+  concurrency: z.int().min(1).max(16).optional(),
+  retryTransient: z.boolean().optional(),
   javaProjects: z.array(projectSettings).max(128).optional(),
   limits: limitsSchema.optional(),
   prices: z.array(z.strictObject({
@@ -33,7 +33,11 @@ export const agentPreset = z.strictObject({
 export const searchProfile = z.strictObject({
   auth: z.enum(["session", "saved", "off"]), keyRef: z.string().uuid().optional()
 })
-export const defaultAgent = { mode: "ask", maxSteps: 32 } as const
+// 只在载入旧文件时接受已移除的配置。保存时不再带回，新的设置请求仍严格校验。
+export const storedAgent = agentPreset.extend({
+  maxSteps: z.unknown().optional(), continuous: z.unknown().optional(), review: z.unknown().optional()
+}).transform(({maxSteps,continuous,review,...agent})=>agent)
+export const defaultAgent = { mode: "ask" } as const
 
 const connection = z.strictObject({
   id: providerId, name: z.string().trim().min(1).max(64), protocol: z.enum(["openai", "responses", "anthropic", "gemini"]),

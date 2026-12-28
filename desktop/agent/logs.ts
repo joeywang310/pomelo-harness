@@ -73,7 +73,6 @@ type State = LogItem["state"]
 export class RunLog {
   private run = ""
   private step = 0
-  private review = false
   private summary?: { model:string; provider:string }
   private notice?: string
   private encode = logEncoder()
@@ -104,32 +103,31 @@ export class RunLog {
     this.store.save(this.chat, item, output)
   }
 
-  start(prompt: string, provider: string, model: string, mode: string, maxSteps: number, check?: string, manual = false) {
+  start(prompt: string, provider: string, model: string, mode: string, check?: string, manual = false) {
     this.answer = ""
     this.run = randomUUID()
     this.step = 0
-    this.review = false
     this.summary = undefined
     this.stats = undefined
     this.notice = undefined
-    this.task = this.begin("task", prompt, provider + " · " + model, this.encode({ prompt, provider, model, mode, maxSteps, check }),
+    this.task = this.begin("task", prompt, provider + " · " + model, this.encode({ prompt, provider, model, mode, check }),
       { provider: this.clean(provider), model: this.clean(model), version, checkConfigured: !!check })
     // 诊断随结束记录一起写入。崩溃中断时保留原有事件，避免把未知值误记成零。
-    this.task.diagnostics = { manual, maxSteps, recoveries:0, backoffMs:0, folded:0, savedTokens:0, compactions:0 }
+    this.task.diagnostics = { manual, recoveries:0, backoffMs:0, folded:0, savedTokens:0, compactions:0 }
     return this.run
   }
 
   readonly http: ObserveHttp = event => {
     if (event.type === "request") {
       this.encode = event.encode
-      this.current = this.begin("http", this.summary ? "压缩上下文" : this.review ? "模型复核" : "模型请求",
-        "POST " + event.url, event.input, { review: this.review, context: event.context,
+      this.current = this.begin("http", this.summary ? "压缩上下文" : "模型请求",
+        "POST " + event.url, event.input, { context: event.context,
           ...(this.summary && { compact:true, model:this.clean(this.summary.model), provider:this.clean(this.summary.provider) }) })
-      if (!this.review && !this.summary && event.context) this.onContext?.(inputSize(event.context))
+      if (!this.summary && event.context) this.onContext?.(inputSize(event.context))
     } else if (this.current) {
       if (this.current.context && event.reportedInput !== undefined) {
         this.current.context.reported = event.reportedInput
-        if (!this.review && !this.summary) this.onContext?.(event.reportedInput)
+        if (!this.summary) this.onContext?.(event.reportedInput)
       }
       this.current.status = event.status
       this.current.tokens = event.tokens
@@ -151,7 +149,7 @@ export class RunLog {
     }
     if (event.type === "notice") this.notice = event.text
     if (event.type === "usage") this.stats = event.stats
-    if (event.type === "step") { this.step = event.number; this.review = !!event.review; this.summary = event.summary }
+    if (event.type === "step") { this.step = event.number; this.summary = event.summary }
     if (event.type === "call") {
       const { name, callId, args } = event
       const o = args as Record<string, unknown> | null
@@ -170,8 +168,7 @@ export class RunLog {
       }
       this.tools.delete(callId)
     }
-    if (event.type === "retry") this.message("retry", event.source === "review" ? "复核退回" :
-      event.source === "completion" ? "完成度检查退回" : "验收失败，返回模型", event.reason, "error", event.source)
+    if (event.type === "retry") this.message("retry", event.source === "completion" ? "完成度检查退回" : "验收失败，返回模型", event.reason, "error", event.source)
     if (event.type === "done") this.answer = event.answer
     if (event.type === "turn_ended") {
       const r = event.result
@@ -202,7 +199,6 @@ export class RunLog {
   finish(state: State, text: string, turn?: import("../../src").TurnResult) {
     if (!this.task) return
     if (turn && this.task.diagnostics) {
-      this.task.diagnostics.review = turn.review
       this.task.diagnostics.pendingJobs = turn.pendingJobs
     }
     if (this.current) this.end(this.current, state, this.encode({ text }))

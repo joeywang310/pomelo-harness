@@ -16,6 +16,7 @@ export function terminal() {
   let pending: ((line: string) => void) | undefined
   let plan = ""
   let steps = 0, peak = 0, toolTurns = 0, lastToolStep = 0, returned = 0
+  const outputByTool = new Map<string,number>()
 
   function question(text: string, signal: AbortSignal) {
     signal.throwIfAborted()
@@ -59,6 +60,10 @@ export function terminal() {
 
   function emit(event: Event) {
     switch (event.type) {
+      case "turn_started":
+        steps = peak = toolTurns = lastToolStep = returned = 0
+        outputByTool.clear()
+        break
       case "usage": {
         const s = event.stats
         const cost = s.costUSD === undefined ? "费用未知" : "约 $" + s.costUSD.toFixed(6)
@@ -69,7 +74,7 @@ export function terminal() {
       case "step":
         if (event.number === 1) {
           plan = ""
-          peak = toolTurns = lastToolStep = returned = 0
+          peak = toolTurns = lastToolStep = 0
         }
         steps = event.number
         console.error("Step", event.number)
@@ -89,8 +94,10 @@ export function terminal() {
         console.error("  →", display(lastCall))
         break
       }
-      case "tool":
+      case "tool": {
+        const name=/^[\w.-]{1,100}$/.test(event.name) ? event.name : "invalid_name"
         returned += event.sentTokens ?? 0
+        outputByTool.set(name,(outputByTool.get(name) ?? 0)+(event.sentTokens ?? 0))
         if (event.name==="test_results" && event.observation?.status!=="passed" && event.ok)
           console.error("  ·",display(clip(event.output,700)))
         else if (!event.ok) console.error("  ✗", display(clip(event.output, 700)))
@@ -101,13 +108,16 @@ export function terminal() {
           console.error("  ✓", display(clip(event.output.trim(), 600)))
         } else console.error("  ✓", event.name)
         break
+      }
       case "compacted": console.error("已压缩上下文 ·",event.record.before,"→",event.record.after,"Token"); break
       case "prune": console.error("自动清理工具结果，约节省",event.result.saved,"Token"); break
       case "commentary":
       case "notice": console.error(display(event.text)); break
       case "retry": console.error("验收未通过", display(clip(event.reason, 800))); break
       case "done":
-        if (toolTurns) console.error("模型请求", steps, "· 调用工具的轮次", toolTurns, "· 峰值并行", peak, "· 工具返回约", returned, "Token（不含预读）")
+        if (toolTurns) console.error("模型请求", steps, "· 调用工具的轮次", toolTurns, "· 峰值并行", peak)
+        if (returned) console.error("工具返回约", returned, "Token（含预读摘要）·", [...outputByTool]
+          .sort((a,b)=>b[1]-a[1]).map(([name,n])=>display(clip(name,64))+"="+n).join(" "))
         console.log(display(event.answer))
         break
     }

@@ -16,6 +16,10 @@ export interface Observation {
   requirements?: string[]
 }
 export interface ToolContext {
+  pendingReads?: Map<string,Promise<string>>
+  visibleReads?: import("../tools/files/sections").VisibleReads
+  match?: (line:import("../tools/files/sections").SearchLine)=>void
+  cover?: (read:import("../tools/files/sections").Coverage)=>void
   tokens: number
   observe: (value: Observation) => void
 }
@@ -86,13 +90,12 @@ export class EvidenceLog {
   }
 
   report(result:TurnResult, tools:number) {
-    const {steps, review, acceptance} = result
+    const {steps, acceptance} = result
     return [
       "阶段结果 · 尚未确认完成",
-      "已用 "+(steps.main+steps.summary+steps.review)+" 步，申请 "+tools+" 次工具调用，"+this.failures+" 次未成功，"+this.changes+" 次文件写入操作。",
+      "已用 "+(steps.main+steps.summary)+" 步，申请 "+tools+" 次工具调用，"+this.failures+" 次未成功，"+this.changes+" 次文件写入操作。",
       this.describe(),
       acceptance==="failed" ? "指定验收失败。" : acceptance==="pending" ? "指定验收未完成。" : "",
-      review==="pending" ? steps.review ? "模型复核未完成。" : "尚未执行模型复核。" : review==="failed" ? "模型复核未通过。" : "",
       "继续前请核对工作区和上述记录。未列出的要求仍需验证，不要直接重放操作。"
     ].filter(Boolean).join("\n")
   }

@@ -59,7 +59,7 @@ export function anthropicModel(base: string, model: string, auth: Record<string,
   }))
   return async (history, signal, observe, meter, delta) => {
     const data = await postModel(url, { ...auth, "anthropic-version": "2023-06-01" }, {
-      model, max_tokens: 4096, ...encode(history, originals), tools: meter?.review || meter?.noTools || !definitions.length ? undefined : definitions
+      model, max_tokens: 4096, ...encode(history, originals), tools: meter?.noTools || !definitions.length ? undefined : definitions
     }, signal, http, observe, meter, "anthropic", delta)
     const parsed = response.safeParse(data)
     if (!parsed.success) throw Error("模型返回格式异常，请检查是否支持 Claude Messages。")

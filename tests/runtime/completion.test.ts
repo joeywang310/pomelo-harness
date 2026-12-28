@@ -47,24 +47,6 @@ test("only unresolved critical failures count, success on another command does n
   expect(state.inspect()).toBeUndefined()
 })
 
-test("optional review cannot execute tools, shares step budget and skips a simple answer", async () => {
-  const tools = await workspace(".")
-  const steps = [plan("pending"), plan("completed"), answer("candidate"), answer('{"status":"incomplete","reason":"missing test"}'),
-    answer("final"), answer('{"status":"completed"}'), answer("simple")]
-  const reviewed: string[] = [], answers: string[] = []
-  const session = new Session({ tools, review: true, maxSteps: 6, model: async (history, _, __, meter) => {
-    if (meter?.review) reviewed.push(history.at(-2)!.content!)
-    return steps.shift()!
-  }, emit(e) { if (e.type === "done") answers.push(e.answer) } }, "test")
-  await session.submit("complex")
-  await session.submit("hello")
-  expect(reviewed).toEqual(["candidate", "final"])
-  expect(answers).toEqual(["final", "simple"])
-  const attack = [plan("pending"), plan("completed"), answer("candidate"), plan("completed")]
-  await expect(new Session({ tools, review: true, model: async () => attack.shift()! }, "x").submit("go"))
-    .rejects.toThrow("禁止调用工具")
-})
-
 test("a failure printed by a command cannot masquerade as a user refusal", async () => {
   const tools = await workspace(".", { shell: true })
   const replies: Reply[] = [{ role: "assistant", content: null, tool_calls: [{

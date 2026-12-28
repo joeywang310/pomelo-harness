@@ -16,7 +16,7 @@ import { display, terminal } from "./cli/terminal"
 async function main() {
   const opts = options()
   if (!opts) return
-  const { values, readonly, full, maxSteps, concurrency, limits, price } = opts
+  const { values, readonly, full, concurrency, limits, price } = opts
   const root = values.cwd ?? process.cwd()
   const cwd = await realpath(root)
   const interactive = !!(process.stdin.isTTY && process.stdout.isTTY)
@@ -41,21 +41,16 @@ async function main() {
   const policy = contextBudget(source.choices[0],opts.window,{
     ...defaults, autoPrune:!values["no-auto-prune"],autoCompact:!values["no-auto-compact"]
   })
-  let failedChecks = 0
   const checkCommand = values.check
   const session = new Session({
     autoProject:!values["no-project-preload"],
     precomputeSummary:values["precompute-summary"] && !!(values["allow-shell"] || full),
     pauseOnError: interactive && values.prompt === undefined,
-    context:()=>policy, tools, model, maxSteps, limits, price, concurrency, review: values.review || opts.profile.review,
-    continuous:opts.profile.continuous, retryTransient:values["retry-transient"],
+    context:()=>policy, tools, model, limits, price, concurrency,
+    retryTransient:values["retry-transient"],
     extend: interactive ? (target, signal) => ui.approve({ action: "budget", target }, signal) : undefined,
-    emit(event) {
-      if (event.type === "step" && event.number === 1) failedChecks = 0
-      ui.emit(event)
-    },
+    emit:ui.emit,
     // --check 由启动者指定，模型给出候选答案后才运行。与模型主动调用 shell 分开计数。
-    // 前两次失败把输出交回循环，第三次抛错，防止任务一直卡在相同的失败上。
     check: checkCommand ? async (_, signal) => {
       console.error("验收 ·", display(checkCommand))
       try {
@@ -63,7 +58,6 @@ async function main() {
         console.error("验收通过 ✓")
       } catch (error) {
         signal.throwIfAborted()
-        if (++failedChecks >= 3) throw Error("验收连续失败三次 · " + clip(String(error)))
         return checkCommand + "\n" + String(error)
       }
     } : undefined

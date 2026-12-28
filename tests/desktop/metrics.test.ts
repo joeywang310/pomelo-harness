@@ -134,7 +134,7 @@ test("parallel tool spans and nested approvals partition elapsed time once",()=>
 test("scheduler reports true clipping and excludes cancelled queued calls from execution time",async()=>{
   const {store,read} = fixture()
   const log = new RunLog(store,"a")
-  log.start("fixture","P","M","read",5)
+  log.start("fixture","P","M","read")
   const abort = new AbortController()
   let count = 0
   const tools = new Map([["read",{description:"fixture",input:z.object({}),lane:"read" as const,run:async()=>{
@@ -156,17 +156,17 @@ test("metrics queries reject invalid ranges, states and extra keys",()=>{
   }
 })
 
-test("跨供应商摘要与复核归属正确，主请求上下文和累计用量互不覆盖",async()=>{
+test("跨供应商摘要归属正确，主请求上下文和累计用量互不覆盖",async()=>{
   const {store,read}=fixture()
   const {logEncoder}=await import("../../src/providers/trace")
   const {eventInfo}=await import("../../desktop/ui/metrics/format")
   const sizes:number[]=[]
   const log=new RunLog(store,"a",n=>sizes.push(n))
-  const run=log.start("job","main","primary","ask",12)
+  const run=log.start("job","main","primary","ask")
   const t=new TaskMeter({}, {input:1,output:2})
   const encode=logEncoder(["fixture-only"])
   for(const [i,input] of [123,777,250].entries()){
-    log.record({type:"step",number:i+1,review:i===2,summary:i===0?{provider:"notes",model:"compact"}:undefined})
+    log.record({type:"step",number:i+1,summary:i===0?{provider:"notes",model:"compact"}:undefined})
     log.http({type:"request",encode,url:"https://example.org",input:encode({data:"fixture-only"}),
       context:{tools:50,system:20,user:10,history:8,summary:42,results:4,files:[],largest:[]}})
     log.http({type:"response",status:200,ok:true,output:encode({text:"ok"}),requestMs:100+i,headersMs:20+i,
@@ -174,11 +174,11 @@ test("跨供应商摘要与复核归属正确，主请求上下文和累计用�
   }
   log.record({type:"done",answer:"done"})
   log.record({type:"turn_ended",result:{turnId:run,status:"completed",pendingJobs:0,
-    steps:{main:1,summary:1,review:1},review:"passed",acceptance:"none"}})
+    steps:{main:2,summary:1},acceptance:"none"}})
   log.finish("error","stale")
-  expect(sizes).toEqual([134,777])
+  expect(sizes).toEqual([134,777,134,250])
   const report=read()
-  expect(report).toMatchObject({count:1,states:{success:1},totals:{total:1180,requests:3,reviews:1},latencies:{samples:3,p50:101,p95:102}})
+  expect(report).toMatchObject({count:1,states:{success:1},totals:{total:1180,requests:3,reviews:0},latencies:{samples:3,p50:101,p95:102}})
   expect(report.groups.map(g=>[g.provider,g.model,g.requests,g.total])).toEqual([["main","primary",2,1047],["notes","compact",1,133]])
   expect(read({provider:"main"}).totals.total).toBe(1180)
   const rows=store.read({type:"logs",id:"a",run})
@@ -186,7 +186,7 @@ test("跨供应商摘要与复核归属正确，主请求上下文和累计用�
   const http=rows.items.filter(i=>i.kind==="http")
   expect(http.map(r=>r.compact??false)).toEqual([true,false,false])
   expect(http.map(r=>r.context?.reported)).toEqual([123,777,250])
-  expect(eventInfo(http[2])).toContain("复核 · 请求 102 ms · 响应头 22 ms · 260 Token")
+  expect(eventInfo(http[2])).toContain("请求 102 ms · 响应头 22 ms · 260 Token")
   expect(rows.items.filter(i=>i.kind==="result")).toHaveLength(1)
   const detail=store.read({type:"logs",id:"a",entry:http[0].id})
   expect(JSON.stringify(detail)).not.toContain("fixture-only")
@@ -195,13 +195,13 @@ test("跨供应商摘要与复核归属正确，主请求上下文和累计用�
 test("日志收尾关闭未结束的请求与工具，拒绝、取消和审批答复互相独立",()=>{
   const {store,read}=fixture()
   const log=new RunLog(store,"a")
-  const id=log.start("检查","p","m","ask",10)
+  const id=log.start("检查","p","m","ask")
   log.record({type:"step",number:1})
   log.approval({action:"ask",question:"颜色？"},false)("蓝色")
   log.approval({action:"write",target:"a.txt",diff:"example"},false)(false)
   log.approval({action:"web",target:"https://example.com/"},false)()
   log.approval({action:"shell",target:"/a",command:"echo ok",timeout:1000},true)(true)
-  log.record({type:"retry",reason:"retry required",source:"review"})
+  log.record({type:"retry",reason:"retry required",source:"completion"})
   log.record({type:"notice",text:"pause"})
   log.record({type:"call",callId:"tool1",name:"read_file",args:{path:"large.txt"}})
   log.finish("cancelled","stopped")
@@ -215,7 +215,7 @@ test("日志收尾关闭未结束的请求与工具，拒绝、取消和审批�
   expect(read()).toMatchObject({states:{cancelled:1},retries:1})
   const view=store.read({type:"logs",id:"a",entry:rows.tasks[0].id})
   expect(JSON.stringify(view)).toContain("pause")
-  log.start("新任务","p","m","read",10)
+  log.start("新任务","p","m","read")
   log.record({type:"step",number:1})
   log.http({type:"request",url:"https://example.org",input:"{}",encode:JSON.stringify})
   log.finish("interrupted","interrupted")
@@ -240,7 +240,7 @@ test("观测中心分辨零、缺失、极小费用、耗时和被裁剪的并�
 test("实战评价仅绑定已结束的指定任务，诊断按任务重置，导出不含日志正文",()=>{
   const {db,store,read} = fixture()
   const log = new RunLog(store,"a")
-  const run = log.start("private prompt","private provider","private model","read",32)
+  const run = log.start("private prompt","private provider","private model","read")
   const rating = {type:"rateRun",id:"a",run,verdict:"需要返工"} as const
   expect(()=>store.rate(rating)).toThrow()
   log.record({type:"recovering",attempt:1,status:429,delay:500})
@@ -250,7 +250,7 @@ test("实战评价仅绑定已结束的指定任务，诊断按任务重置，�
   log.finish("error","private error")
   expect(()=>store.rate({...rating,id:"b"})).toThrow()
   store.rate(rating)
-  log.start("private next","private provider","private model","read",32)
+  log.start("private next","private provider","private model","read")
   log.finish("success","private response")
   const next = new LogStore(db,()=>{})
   const list = next.read({type:"logs",id:"a",run})

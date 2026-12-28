@@ -118,7 +118,7 @@ test("pipeline status zero cannot hide Maven errors, review can deliver findings
       if (turn===2) return {role:"assistant",content:null,tool_calls:[request("update_plan",{steps:[{text:"编译失败",status:"blocked"}]})]}
       return {role:"assistant",content:"Invoice.java:4 编译失败，尚未完成"}
     }
-    const session=new Session({model,tools,maxSteps:5,emit:e=>events.push(e),check:required?async()=>"must pass":undefined},"test")
+    const session=new Session({model,tools,emit:e=>events.push(e),check:required?async()=>"must pass":undefined},"test")
     if (required) {
       await expect(session.submit("审查变更")).rejects.toThrow()
       expect(events.some(e=>e.type==="done")).toBeFalse()
@@ -137,7 +137,7 @@ test("a stale check or failing assertion cannot be dismissed through update_plan
     await runner(emitReport(xml())+(stale?"":"\nexit 1"))
     let turn=0
     const events:Event[]=[]
-    const session=new Session({tools,maxSteps:4,emit:e=>events.push(e),model:async()=>{
+    const session=new Session({tools,emit:e=>events.push(e),model:async()=>{
       if (!turn++) return {role:"assistant",content:null,tool_calls:[request("run_tests",check)]}
       if (turn===2) {
         if (stale) await app.save(caller,"// changed since test")

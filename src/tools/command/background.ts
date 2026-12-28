@@ -1,5 +1,5 @@
-import type { BuildResult } from "./targets"
-import { buildConflict, missingTestRunner } from "./verification"
+import { lookupMiss, type BuildResult } from "./targets"
+import { buildConflict, failedTests, missingTestRunner } from "./verification"
 import type { TrackCommand } from "../../providers/model"
 import { randomUUID } from "node:crypto"
 import { setTimeout as wait } from "node:timers/promises"
@@ -23,7 +23,7 @@ const yield_ms = z.int().min(0).max(10_000).optional()
 class Job {
   readonly id = randomUUID()
   private channel?: Channel
-  readonly state: { command: string; status: string; verification: boolean; id: string; missingRunner?: boolean; build?:ReturnType<BuildResult> }
+  readonly state: { command: string; status: string; verification: boolean; id: string; missingRunner?: boolean; lookupMiss?:boolean; failedTests?:boolean; build?:ReturnType<BuildResult> }
   private output = new RecentText(1_048_576)
   private timeout?: ReturnType<typeof setTimeout>
   private finishStop?: () => void
@@ -39,10 +39,14 @@ class Job {
       close: reason => {
         clearTimeout(this.timeout)
         if (this.running) {
+          const output=this.output.read()
+          if (reason!=="exit 0") this.state.failedTests=failedTests(output)
+          if (!this.tty && !this.state.verification && !this.output.start && (reason==="exit 1" || reason==="exit 2"))
+            this.state.lookupMiss=lookupMiss(this.command,reason,output)
           if (reason==="exit 127" && !this.tty && missingTestRunner(this.command,cwd)) this.state.missingRunner=true
-          const conflict=reason==="exit 0" && buildConflict(this.command,this.output.read())
+          const conflict=reason==="exit 0" && buildConflict(this.command,output)
           this.state.status = conflict ? conflict.name+" failure despite exit 0" : reason
-          if (this.build) this.state.build=this.build(this.state.status,this.output.read())
+          if (this.build) this.state.build=this.build(this.state.status,output)
           this.changed()
         }
         // 父进程收到 TERM 后可能先于同组的孙进程退出。

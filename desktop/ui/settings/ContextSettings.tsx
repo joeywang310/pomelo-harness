@@ -29,7 +29,7 @@ export function ContextSettings({ view }: { view: View }) {
     <h3>历史摘要</h3>
     <label className="choice"><input type="checkbox" checked={form.autoCompact}
       onChange={e=>setForm({...form,autoCompact:e.target.checked})}/>接近窗口上限时自动压缩</label>
-    <p>先清理工具结果，再根据剩余空间决定是否生成摘要。压缩需要调用模型，计入当前任务的费用、Token 和推理步数。</p>
+    <p>先清理工具结果，再根据剩余空间决定是否生成摘要。压缩需要调用模型，计入当前任务的费用和 Token 用量。</p>
     <div className="budget-grid">
       <label>触发占用率（%）<input className="field" type="number" min={50} max={95} required
         value={form.threshold || ""} onChange={e=>setForm({...form,threshold:Number(e.target.value)})}/></label>

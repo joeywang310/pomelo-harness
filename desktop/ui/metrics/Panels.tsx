@@ -84,7 +84,7 @@ export function Overview({ data: d, days }: Props) {
           <span>响应头 P50 <b>{ms(d.headers.p50)}</b></span><span>响应头 P95 <b>{ms(d.headers.p95)}</b></span>
           <span title="已上报的输出 Token 除以对应请求的全程耗时，含网络等待">端到端输出 <b>{d.outputPerSecond == null ? "—" : d.outputPerSecond.toFixed(1)+" Token/s"}</b></span>
           <span>请求失败率 <b>{pct(u.errors,l.samples+u.errors)}</b></span></div>
-        <p className="mc-note">{u.requests} 次请求 · {u.reviews} 次复核 · {u.errors} 次请求失败 · 非流式，未采集首 Token</p>
+        <p className="mc-note">{u.requests} 次请求{u.reviews>0 && " · "+u.reviews+" 次历史复核"} · {u.errors} 次请求失败 · 非流式，未采集首 Token</p>
       </section>
       <section className="mc-card">
         <h3>异常事件 <small>包括后续已恢复的异常</small></h3>
