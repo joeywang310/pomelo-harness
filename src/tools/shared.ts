@@ -61,6 +61,7 @@ export interface Policy {
 }
 
 // 用错误类型区分用户拒绝和命令失败。日志里出现相同的英文提示不能改变交付判定。
+export class MissingTestRunner extends Error {}
 export class ApprovalDenied extends Error {}
 
 export async function authorize(policy: Policy, request: Request, signal: AbortSignal) {

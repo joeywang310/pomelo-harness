@@ -77,7 +77,7 @@ export function Project({chat, tab}: {chat: Thread; tab: Tab}) {
       {tab === "changes" && <Changes id={chat.id}/>}
       {tab === "plan" && (!chat.plan ? <div className="blank"><ListChecks/>模型制定计划后会在这里展示</div> :
         chat.plan.split("\n").map((line,i) => <div className={"plan " + (line.startsWith("[x]") ? "complete" : "")} key={i}>
-          {line.startsWith("[x]") ? <CheckCircle2/> : line.startsWith("[>]") ? <CircleDot/> : <Circle/>}{line.startsWith("[!]") ? "受阻 · " : line.startsWith("[i]") ? "说明 · " : ""}{line.slice(4)}
+          {line.startsWith("[x]") ? <CheckCircle2/> : line.startsWith("[>]") ? <CircleDot/> : <Circle/>}{line.startsWith("[?]") ? "未验证 · " : line.startsWith("[!]") ? "受阻 · " : line.startsWith("[i]") ? "说明 · " : ""}{line.slice(4)}
         </div>))}
     </div>}
   </aside>

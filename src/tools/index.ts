@@ -37,19 +37,20 @@ export async function workspace(root: string, policy: Policy = {}, extensions?:C
   for (const name of ["git_status", "git_diff"]) tools.get(name)!.lane = "read"
 
   // 计划是供用户查看的完整清单，每次更新都会替换上一版。它不会向 Session 的任务队列追加工作。
-  tools.set("update_plan", tool("Replace the visible task checklist. Use for multi-step work and update as you progress. At most one in_progress step. Explain removed steps in reason. For expected/superseded failures give reason and resolved keys from the completion check.",
+  tools.set("update_plan", tool("Replace the visible task checklist. Use for multi-step work and update as you progress. At most one in_progress step. Explain removed steps in reason. Use unverified only for optional checks unavailable after edits, with reason. Actual test failures or unfinished implementation remain blocked. For superseded or unavailable commands supply reason and exact resolved keys or IDs from the completion check.",
     z.strictObject({
       reason: z.string().trim().min(1).max(1500).optional(),
       resolved: z.array(z.string().min(1).max(32010)).max(32).optional(),
       steps: z.array(z.strictObject({
         text: z.string().trim().min(1).max(200).regex(/^[^\r\n]+$/),
-        status: z.enum(["pending", "in_progress", "completed", "blocked"])
+        status: z.enum(["pending", "in_progress", "completed", "blocked", "unverified"])
       })).min(1).max(12)
     }), async ({ steps, reason, resolved }) => {
+      if (steps.some(s => s.status === "unverified") && !reason) throw Error("Explain why verification could not run")
       if (resolved?.length && !reason) throw Error("Explain resolved failures in reason")
       if (steps.filter(s => s.status === "in_progress").length > 1) throw Error("Only one step can be in progress")
       if (new Set(steps.map(step => step.text)).size !== steps.length) throw Error("Plan steps must be unique")
-      const marks = { pending: "[ ]", in_progress: "[>]", completed: "[x]", blocked: "[!]" }
+      const marks = { pending: "[ ]", in_progress: "[>]", completed: "[x]", blocked: "[!]", unverified: "[?]" }
       return steps.map(step => marks[step.status] + " " + step.text).join("\n") + (reason ? "\n[i] " + reason : "")
     }))
 

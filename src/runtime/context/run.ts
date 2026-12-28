@@ -1,7 +1,7 @@
 import { setTimeout as wait } from "node:timers/promises"
 import { TransientResponse } from "../../providers/transient"
 import { randomUUID } from "node:crypto"
-import type { Message, Model } from "../../providers/model"
+import { InvalidStop, type Message, type Model } from "../../providers/model"
 import type { ObserveHttp } from "../../providers/trace"
 import { outputCap, type TaskMeter } from "../budget/meter"
 import type { Price } from "../budget/usage"
@@ -51,6 +51,7 @@ function requiredInput(messages: Message[], start: number, payload: object) {
 
 export class ContextRun {
   reminder?: string
+  private repairedStop = false
   private retries = 0
   private step = 0
   private policy: ContextBudget
@@ -228,6 +229,14 @@ export class ContextRun {
         return reply
       } catch (error) {
         signal.throwIfAborted()
+        if (error instanceof InvalidStop && !review && !this.repairedStop) {
+          startStep()
+          if (this.remaining < this.reserved(false)) throw error
+          this.repairedStop = true
+          this.reminder = [this.reminder, "Your last response ended without a usable answer. No calls from that response ran. Continue from recorded tool results, without repeating completed actions. Send a nonempty answer or a properly terminated tool batch."].filter(Boolean).join(" ")
+          options.emit?.({ type:"notice", text:"模型结束标记异常，已丢弃无效回复，使用剩余预算重新请求一次。" })
+          continue
+        }
         if (options.retryTransient && error instanceof TransientResponse && this.retries < 2) {
           startStep()
           const delay = error.delay(this.retries)

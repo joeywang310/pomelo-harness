@@ -1,12 +1,21 @@
 import { spawn } from "node:child_process"
-import { relative } from "node:path"
+import { existsSync } from "node:fs"
+import { delimiter, relative, resolve } from "node:path"
 import { z } from "zod"
 import type { ToolSet } from "../registry"
 import { backgroundTools } from "./background"
 import { environment, killGroup } from "./child"
 import type { Paths } from "../files/paths"
 import { CommandOutput } from "./output"
-import { authorize, captureLimit, path, tool } from "../shared"
+import { authorize, captureLimit, MissingTestRunner, path, tool } from "../shared"
+
+// 只识别直接启动的单条测试命令。程序自行返回 127、复合命令和输出中的错误文案都不是缺少运行器的证据。
+function missingTestRunner(command: string, cwd: string) {
+  const simple = /^([a-zA-Z][a-zA-Z0-9_.-]*)(?:[ \t]+[a-zA-Z0-9_./=,:@+-]+)*$/.exec(command.trim())
+  if (!simple || !/(?:^|\s)(?:test|check|verify|pytest|vitest|jest|mocha|rspec)(?:\s|$)/.test(command.trim())) return false
+  const path = environment().PATH
+  return !!path && !path.split(delimiter).some(dir => existsSync(resolve(cwd,dir,simple[1])))
+}
 
 interface RunOptions {
   cwd: string
@@ -73,7 +82,9 @@ export function run(file: string, args: string[], options: RunOptions): Promise<
       if (stopped && grouped) kill("SIGKILL")
       if (failure) reject(failure)
       else if (stopped || (code !== null && accept.includes(code))) resolve(output.value())
-      else reject(Error((sig ? "Signal " + sig : "Exit " + code) + "\n" + output.value()))
+      else if (code === 127 && file === "/bin/sh" && args[0] === "-c" && missingTestRunner(args[1], cwd)) {
+        reject(new MissingTestRunner("Exit 127: test runner unavailable. Report unverified with reason if optional.\n" + output.value()))
+      } else reject(Error((sig ? "Signal " + sig : "Exit " + code) + "\n" + output.value()))
     })
   })
 }

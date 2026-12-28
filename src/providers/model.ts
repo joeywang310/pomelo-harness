@@ -163,6 +163,11 @@ export async function postModel(url: string, headers: Record<string, string>, pa
   throw Error("模型服务 HTTP " + status + "。" + hint)
 }
 
+// 已收到完整响应，但没有可交付文本，或网关把工具批次标为 stop。整批丢弃，不能推测执行。
+export class InvalidStop extends Error {
+  constructor() { super("模型以 stop 结束，但没有有效回答或工具结束标记不一致，未执行该批操作。") }
+}
+
 /** 创建模型调用函数时生成一次工具描述，之后每次调用只完成一轮 HTTP 请求。 */
 export function chatModel(base: string, model: string, key: string, tools: Map<string, Tool>, http?: Http): Model {
   const definitions = Array.from(tools, ([name, tool]) => ({
@@ -181,6 +186,7 @@ export function chatModel(base: string, model: string, key: string, tools: Map<s
     if (finish_reason === "length") throw new OutputLimit()
     const calls = reply.tool_calls ?? []
     // 结束原因要和内容一致。截断的参数不能执行，重复的 ID 也会让工具结果无法配对。
+    if (finish_reason === "stop" && (!reply.content?.trim() || calls.length)) throw new InvalidStop()
     if (finish_reason !== (calls.length ? "tool_calls" : "stop") ||
         (!calls.length && !reply.content?.trim()) ||
         new Set(calls.map(c => c.id)).size !== calls.length) {

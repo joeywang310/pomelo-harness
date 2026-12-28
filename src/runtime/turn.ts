@@ -17,6 +17,7 @@ export interface TurnResult {
   steps: { main: number; summary: number; review: number }
   acceptance: "none" | "pending" | "passed" | "failed"
   review: "none" | "pending" | "passed" | "failed"
+  verificationGap?: string
   pendingJobs: number
 }
 
@@ -116,7 +117,9 @@ export class TurnRuntime {
       this.signal.throwIfAborted()
       this.ended = true
       this.result.status = "completed"
-      this.save("已完成")
+      const gap = this.completion.verificationGap
+      if (gap) this.result.verificationGap = gap
+      this.save(gap ? "已交付，部分验证未执行" : "已完成")
       this.emit({ type:"done", answer })
     } catch (error) {
       this.ended = true
@@ -181,6 +184,7 @@ export class TurnRuntime {
       invocation.maxSteps = next
     }
 
+    let auditedEdit = false
     while (true) {
       if (this.result.acceptance === "passed") this.result.acceptance = "pending"
       if (!run.remaining && invocation.maxSteps < ceiling) await nextStage()
@@ -216,6 +220,13 @@ export class TurnRuntime {
           } else {
             const changes = results.filter(r=>r.ok && ["apply_patch","edit_file","write_file"].includes(r.name)).length
             const failures = results.filter(r=>!r.ok && !r.skipped && !r.refused).length
+            if (changes && !auditedEdit) {
+              auditedEdit = true
+              run.reminder = "Check the first edit against the original failure. Trace another caller and a nearby counterexample where relevant. Verify the public contract and the changed function directly. Prefer focused checks with existing dependencies."
+            }
+            if (failures && results.some(r => r.name === "shell" && !r.ok && !r.refused && !r.skipped)) {
+              run.reminder = [run.reminder, "Diagnose the exit before retrying. If an optional check cannot run, use a feasible alternative and record unverified with reason in update_plan. Preserve real test failures."].filter(Boolean).join(" ")
+            }
             if (changes) this.save("已执行 "+changes+" 项文件操作，继续核对结果", true)
             else if (failures) this.save("有 "+failures+" 项工具调用失败，正在检查原因",true)
             else this.save("本批已返回 "+results.length+" 项工具结果",this.result.steps.main % 5 === 0)

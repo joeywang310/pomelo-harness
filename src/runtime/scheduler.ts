@@ -3,7 +3,7 @@ import type { CommandState, Lane, Tool, ToolCall } from "../providers/model"
 import type { Event } from "./session"
 import { renderOutput, estimate } from "./output/render"
 import type { OutputStore } from "./output/store"
-import { ApprovalDenied, captureLimit, clip } from "../tools/shared"
+import { ApprovalDenied, MissingTestRunner, captureLimit, clip } from "../tools/shared"
 
 export class Replan extends Error {
   constructor() { super("用户要求暂停并重新判断任务") }
@@ -22,6 +22,7 @@ export interface Outcome {
   name: string
   args: unknown
   ok: boolean
+  missingRunner?: boolean
   refused?: boolean
   skipped?: boolean
   interrupted?: boolean
@@ -93,7 +94,7 @@ export async function schedule(calls: ToolCall[], tools: Registry, signal: Abort
       queueMs: Math.round(performance.now() - queued), parallel: executed ? active : undefined })
     let ok = true
     let skipped = false, interrupted = false
-    let refused = false
+    let refused = false, missingRunner = false
     let command: CommandState | undefined
     let readIdentity: string | undefined
     let raw: string
@@ -104,6 +105,7 @@ export async function schedule(calls: ToolCall[], tools: Registry, signal: Abort
       raw = await tool.run(args, signal, state => { command = state }, id => { readIdentity = id })
     } catch (e) {
       ok = false
+      missingRunner = e instanceof MissingTestRunner
       refused = e instanceof ApprovalDenied || !tools.has(name)
       interrupted = signal.reason instanceof Replan
       skipped = !!blocked || (interrupted && !executed)
@@ -113,7 +115,7 @@ export async function schedule(calls: ToolCall[], tools: Registry, signal: Abort
     // 存储有上限。原始命令还在流入时，进程层就要限制累积量，避免海量日志占满内存。
     const captured = clip(raw, captureLimit)
     const output = renderOutput(name, captured, allowance, tools.outputs, { owner })
-    const result = { callId, name, args, ok, output, refused, skipped, interrupted, command, readIdentity }
+    const result = { callId, name, args, ok, output, missingRunner, refused, skipped, interrupted, command, readIdentity }
     results.set(call, result)
     tracker?.record(result)
     if (executed) {
