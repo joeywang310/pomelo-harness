@@ -1,8 +1,8 @@
-# Pomelo Harness · V0.19.0
+# Pomelo Harness · V0.20.0
 
 一个用 TypeScript 编写的本地编程 Agent。桌面端用 Electron 和 React，命令行用 Bun，共享同一个 [Agent Loop](src/runtime/turn.ts)。
 
-[v0.19 · 按需预读、工具输出、长任务与边界检查](docs/risk-and-read-efficiency.md) · [v0.18 复核、工具和缓存](docs/v0.18.md) · [v0.17 Java 工程与阶段交付](docs/v0.17.md) · [v0.16.2 验证与恢复](docs/v0.16.2.md) · [v0.15 MCP 与 Skills](docs/v0.15.md) · [v0.14 单 Agent 长任务](docs/v0.14.md) · [v0.13 任务控制与验收](docs/v0.13.md) · [v0.12 使用与验收](docs/v0.12.md) · [v0.9 开发进度与迭代规划](docs/roadmap.md)
+[v0.20 · 24 道题双轮结果及 CSV](docs/benchmarks/v0.20.0/README.md) · [v0.20 · 工具改进与开源实现](docs/harness-evaluation.md) · [上下文占用与实测](docs/context-iteration.md) · [v0.19 · 按需预读、工具输出、长任务与边界检查](docs/risk-and-read-efficiency.md) · [v0.18 复核、工具和缓存](docs/v0.18.md) · [v0.17 Java 工程与阶段交付](docs/v0.17.md) · [v0.16.2 验证与恢复](docs/v0.16.2.md) · [v0.15 MCP 与 Skills](docs/v0.15.md) · [v0.14 单 Agent 长任务](docs/v0.14.md) · [v0.13 任务控制与验收](docs/v0.13.md) · [v0.12 使用与验收](docs/v0.12.md) · [v0.9 开发进度与迭代规划](docs/roadmap.md)
 
 [技术方案与代码审阅路线](docs/design.md) · [上下文管理技术方案与主流 Agent 对照](docs/context-management.md) · [开源 Agent 调度对比与工具差距](docs/agent-comparison.md) · [桌面审批](desktop/agent/agent.ts) · [执行日志](desktop/agent/logs.ts)
 
@@ -29,6 +29,7 @@
 | [V0.17.2](docs/v0.17.md) | 审查报告带验证结果交付、按 Maven 目标核对重跑、变更文件导航、设置页显示运行版本 |
 | [V0.18.0](docs/v0.18.md) | 模型复核单独开关、批量 Maven 测试、带上下文搜索、减少长前缀失效 |
 | [V0.19.0](docs/risk-and-read-efficiency.md) | 取消固定步数和自动模型复核，按需预读、复用源码区间、区分查找未命中与验收失败 |
+| [V0.20.0](docs/harness-evaluation.md) | 复用可见源码、定位跨模块声明、恢复多段补丁、识别被管道掩盖的测试失败，附 [192 次评测明细](docs/benchmarks/v0.20.0/results.csv) |
 
 点击每轮提问旁的「任务」查看文件与验收，切到「上下文与固定决定」管理本轮历史。标题栏的「隔离任务」可从当前提交创建独立的 Git 工作区。
 
@@ -40,7 +41,7 @@
 npm ci
 npm run demo:offline               # 无需模型或密钥，演示验收失败后继续修正
 npm run desktop                    # 开发模式，首次需要下载 Electron
-npm run pack:mac                   # 生成 release/0.19.0/mac-arm64/Pomelo.app
+npm run pack:mac                   # 生成 release/0.20.0/mac-arm64/Pomelo.app
 npm start -- --cwd /path/to/repo   # 在指定目录启动 CLI，省略 --cwd 使用当前目录
 ```
 
@@ -139,6 +140,7 @@ Token、费用和工具次数不足时，交互端询问是否为当前任务追
 - 点击窗口设置图标可按供应商和模型修改窗口上限，保存在本机。没有内置参考值的模型暂按 128,000 Token 计算，请按实际模型或网关配置更正。此处同时控制显示和发送前的窗口检查。任务累计预算仍由 Agent 预设控制。
 - 下拉选择当前会话的任务，点击趋势柱或左右箭头切换轮次。每轮只统计该次请求输入，包含已命中的缓存。摘要压缩和旧版日志中的复核请求单列，不将这些请求的输入量计入主会话圆环。未上报缓存命中时显示「未上报」。
 - 输入总量优先使用模型上报值。System Prompt、工具定义、用户消息、历史对话、工具返回结果和已有的历史摘要按本机估算比例分摊。用户消息包含本任务补充指令和运行时反馈，历史对话包含之前的问答和本任务模型回复。
+- 对 Chat Completions 的回传推理单独显示估算占用，仅统计长度，不在日志中保存推理正文。工具回执按文件与检索、命令与测试、其他三类展示，Shell 读取源码计入命令。旧日志缺少这些字段时沿用原有显示。
 - 文件榜按同一路径合并 `read_file` 回填，工具榜按单次返回排列，两榜各显示前五。统计的是进入请求的结果，裁剪掉的内容不计入。旧日志缺少快照时不补算。
 
 ## 上下文管理
@@ -220,7 +222,7 @@ npm run test:cli                # 真实伪终端 + 本地 HTTP 模型，覆盖�
 npm run test:desktop            # 真实 Electron + 本地 HTTP 模型，使用隔离数据目录
 npm run test:java               # 独立七模块工程，需 JDK、Maven 和离线依赖，配置可选 JDT LS
 npm run test:java:desktop       # 构建桌面端后使用真实工具链，四项环境变量见 docs/v0.17.md
-npm run eval:repo               # 固定提交的五题自检，不请求模型
+npm run eval:repo               # 固定提交的十题自检，不请求模型
 node scripts/desktop/history-load-test.mjs     # 500 轮问答、SQLite 写入失败与重启
 node scripts/desktop/context-recovery-test.mjs # 隔离应用内的 Agent 异常退出、重连和 401 恢复
 node scripts/desktop/context-lab/quota-test.mjs # 固定摘要开销，对照两档任务预算

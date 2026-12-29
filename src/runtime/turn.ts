@@ -1,5 +1,5 @@
 import { focusReview, projectReads, projectData, projectExcerpt } from "./project"
-import { EvidenceLog } from "./evidence"
+import { EvidenceLog, wroteFiles } from "./evidence"
 import { TaskGoal, type Goal } from "./goals"
 import { ChangeRisk } from "./risk"
 import { ProgressTracker } from "./progress"
@@ -80,6 +80,7 @@ export class TurnRuntime {
     this.steering.push(text)
     this.goal.add(text)
     this.completion.setIntent(text)
+    this.tracker.instruct(text)
     this.tracker.reset()
     if (mode === "replan") this.batch.abort(new Replan())
   }
@@ -122,6 +123,7 @@ export class TurnRuntime {
     try {
       this.goal = new TaskGoal(prompt)
       this.completion.setIntent(prompt)
+      this.tracker.instruct(prompt)
       this.emit({ type:"turn_started", turnId:this.id })
       const answer = await this.loop(prompt)
       this.signal.throwIfAborted()
@@ -199,17 +201,19 @@ export class TurnRuntime {
         preloaded=results.some(r=>r.ok)
       }
     }
-    const projectGuidance = tools.has("run_tests") ? [
+    const projectGuidance = () => this.tracker.excludesMaven ?
+      "User excluded Maven. Use the supplied test command directly via shell. Start at the relevant methods in the project excerpts or narrow grep. Batch targeted read_file ranges. For interface changes locate concrete implementations and check callers. If missing, disclose the gap even if isolated tests pass." :
+      !tools.has("run_tests") ? undefined : [
       preloaded ? "Use the read-only project excerpts already supplied. Request missing details only. For code_nav check candidates in source." :
       "Use project_info for missing Maven or module details and review_context for reviews only.",
-      "For Java, read known paths directly or locate symbols with narrow grep. Batch related line ranges. Stop exploring once the owner, callers and tests are clear.",
+      "For Java, check concrete implementations when editing interfaces. Batch related line ranges. Stop exploring once the owner, callers and tests are clear.",
       tools.has("code_nav") ? "Consult repo_map and code_nav for missing Java symbols. Syntax candidates are not proof. diagnostics checks changed paths." : "",
       'Follow user-specified test commands. Otherwise prefer run_tests for Maven. Group related tests per module: {"goal":"test","module":"module-dir","test":"FirstTest,SecondTest#method"}. Use test_results with runId for logs.',
       "Check affected downstream modules. Never change POMs just to select a test. Report exit code and actual executed count. If project_info shows no runner, do not probe the entire disk. Use feasible local alternatives and disclose the gap. For review-only, a failed build is a finding. Finish the review and mark review steps completed."
-    ].filter(Boolean).join("\n") : undefined
+    ].filter(Boolean).join("\n")
     // 保留供应商的流式传输，待验收的候选只在通过后发布一次。
     const delta=this.options.delta
-    const invocation = { ...this.options, emit, projectGuidance,
+    const invocation = { ...this.options, emit, get projectGuidance() { return projectGuidance() },
       delta:delta && ((chunk:string)=>{
         if (this.result.acceptance==="none" && !completion.verifying && !completion.requiresCheck)
           delta(chunk)
@@ -269,13 +273,15 @@ export class TurnRuntime {
             run.reminder = advice
             this.save("重复操作没有新结果，正在调整方案",true)
           } else {
-            const changes = results.filter(r=>r.ok && ["apply_patch","edit_file","write_file"].includes(r.name)).length
+            const changes = results.filter(wroteFiles).length
             const failures = results.filter(r=>!r.ok && !r.skipped && !r.refused).length
             if (changes && !auditedEdit) {
               auditedEdit = true
-              run.reminder = "Check the first edit against the original failure. Trace another caller and a nearby counterexample where relevant. Verify the public contract and the changed function directly. Prefer focused checks with existing dependencies."
+              run.reminder = "Verify the reported case and a nearby counterexample. " +
+                (completion.needsRerun ? "Rerun the failed checks with their original selectors. A broader suite alone may miss them. " : "") +
+                "Batch independent checks with git_diff and git_status. Reuse passing checks on unchanged code."
             }
-            const shellAdvice=failures && completion.shellAdvice(results)
+            const shellAdvice=completion.shellAdvice(results)
             if (shellAdvice) run.reminder=[run.reminder,shellAdvice].filter(Boolean).join(" ")
             if (changes) this.save("已执行 "+changes+" 项文件操作，继续核对结果", true)
             else if (failures) this.save("有 "+failures+" 项工具调用失败，正在检查原因",true)
@@ -289,7 +295,8 @@ export class TurnRuntime {
             suggestedRanges=true
             run.reminder=[run.reminder,'Same file revisited. Reuse prior lines. If more blocks are needed, combine them in ONE read_file using ranges:[{"start":10,"end":25},{"start":70,"end":85}] with actual target lines, without offset/limit.'].filter(Boolean).join(" ")
           }
-          if (boundary) run.reminder=[run.reminder,boundary].filter(Boolean).join(" ")
+          if (boundary) run.reminder=[run.reminder,boundary,this.tracker.preserveTests ?
+            "The user limited edits. Keep test files unchanged, even temporarily. Use existing checks and report gaps." : ""].filter(Boolean).join(" ")
           // 当前工具批次刚完成，尚未发给模型。一次写入建议，后续请求保持同一前缀。
           const receipt=history.at(-1)
           if (run.reminder && receipt?.role==="tool") {
@@ -310,20 +317,19 @@ export class TurnRuntime {
       }
       // 失败仍要交付这一轮的说明。它不进入 done 或已完成问答。
       this.partialAnswer = answer
-      this.evidence.invalidate(await completion.refresh(tools,signal))
-      const missing = completion.inspect()
-      if (missing) {
-        retry(completion.retry(missing))
-        continue
-      }
+      // 同一条验证可能刚刚转到后台重跑。先等它结算，避免拿上一次失败催模型再跑一遍。
       if (completion.verifying) {
         emit({ type:"verifying", count:completion.verifying })
         try { await completion.waitForVerification(operation) }
         catch (error) { if (error instanceof Replan) continue; throw error }
         if (this.steering.length) continue
-        this.evidence.invalidate(await completion.refresh(tools,signal))
-        const failure = completion.inspect()
-        if (failure) { retry(completion.retry(failure)); continue }
+      }
+      this.evidence.invalidate(await completion.refresh(tools,signal))
+      if (this.steering.length) continue
+      const missing = completion.inspect()
+      if (missing) {
+        retry(completion.retry(missing))
+        continue
       }
       let reason: string | undefined
       if (check && this.result.acceptance !== "none") {

@@ -18,7 +18,7 @@ export function killGroup(pid: number | undefined, signal: NodeJS.Signals) {
 }
 
 interface Events {
-  append(text: string): void
+  append(text: string,stream?:"stdout"|"stderr"): void
   close(reason: string): void
 }
 
@@ -50,9 +50,10 @@ export async function openChannel(command: string, cwd: string, tty: boolean, ev
   const child = spawn(bridge ? "node" : "/bin/sh", bridge ? [bridge, command] : ["-c", command],
     { cwd, env, detached: process.platform !== "win32", stdio: "pipe" })
   let failure: string | undefined
-  for (const stream of [child.stdout, child.stderr]) {
+  for (const name of ["stdout","stderr"] as const) {
+    const stream=child[name]
     stream.setEncoding("utf8")
-    stream.on("data", events.append)
+    stream.on("data", text=>events.append(text,name))
   }
   child.stdin.on("error", error => { failure = error.message })
   child.once("error", error => { failure = error.message })

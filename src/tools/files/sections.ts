@@ -7,9 +7,11 @@ export const ranges = z.array(z.strictObject({
 })).min(1).max(12)
 
 type Span = {start:number;end:number}
-export type Coverage = {key:string; lines:Span[]}
+export type Coverage = {key:string; lines:Span[]; initial?:boolean}
 export type SearchLine = {identity:string; row:number; text:string}
 export class VisibleReads extends Map<string,Span[]> {
+  readonly initial=new Set<string>()
+  readonly numbered:import("../../runtime/output/numbered").NumberedPage[]=[]
   readonly matches=new Map<string,SearchLine[]>()
 }
 
@@ -51,7 +53,15 @@ export function sections(text:string, args:SectionRequest, snapshot:string, toke
   let output=limit>500 ? "[limit capped at 500 lines]\n" : ""
   let room=Math.max(14,tokens-48-estimate(output))
   let count=0, index=0
-  const more=(row:number)=>({lines,spans,output:output+"[more lines: offset="+row+" total="+total+" snapshot="+snapshot+(ranges ? " resume remaining ranges here" : "")+"]"})
+  const more=(row:number)=>{
+    const page="[more lines: offset="+row+" total="+total+" snapshot="+snapshot
+    // offset 是第一条未返回的行。续读多区间时给出当前剩余区间，避免同时传 offset 和 ranges。
+    const current=ranges && spans.find(s=>s.start<=row && row<=s.end)
+    const next=current ? " next ranges only: [{\"start\":"+row+",\"end\":"+Math.min(current.end,total)+"}]"+
+      (current===spans.at(-1) ? "" : " then later ranges") : ""
+    const hint=estimate(page+next+"]")<=48 ? next : " resume ranges only from "+row
+    return {lines,spans,output:output+page+hint+"]"}
+  }
   for (const span of spans) {
     for (let row=span.start;row<=Math.min(total,span.end);row++) {
       if (count===500) return more(row)

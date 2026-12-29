@@ -19,7 +19,59 @@ const change = (file,a,b)=>{
   writeFileSync(file,text.replace(a,b))
 }
 const added = "tests/tools/clip-boundary.test.ts"
+// 使用固定历史快照制造可复现缺陷。评测前确认错误版本失败、参考代码通过。
+function regression(goal,manual,file,original,broken,checks) {
+  return {goal,manual,seed:[[file,original,broken]],tests:["fixture.test.ts"],
+    fixture:'import {test,expect} from "bun:test"\n'+checks}
+}
 const cases = {
+  overflow:regression("修复长上下文请求拒绝的识别，防止限流和网关错误触发付费重试。",
+    "区分窗口拒绝和其他 HTTP 错误。","src/runtime/context/overflow.ts",
+    "if (![400,413,422].includes(status)) return false","",
+    `import {rejectedContext} from "./src/runtime/context/overflow"
+test("context errors",()=>{
+  for (const code of [400,413,422]) expect(rejectedContext(code,null,"prompt is too long")).toBeTrue()
+  for (const code of [429,500,503]) expect(rejectedContext(code,"context_length_exceeded","prompt is too long")).toBeFalse()
+})`),
+  budget:regression("修复小窗口的输出预留挤占输入，预留最多占窗口四分之一，尊重更小的自定义值。",
+    "检查奇数窗口取整及压缩触发阈值。","src/runtime/context/policy.ts",
+    "Math.min(settings.reserve, Math.floor(window / 4))","settings.reserve",
+    `import {contextBudget,defaults} from "./src/runtime/context/policy"
+test("small windows",()=>{
+  expect(contextBudget("",4099)).toMatchObject({reserve:1024,inputLimit:3075,trigger:3075})
+  expect(contextBudget("",4099,{...defaults,reserve:500}).reserve).toBe(500)
+})`),
+  retention:regression("修复删除任务后输出缓存占用未释放的问题，保留其他任务仍然可读取的数据。",
+    "检查容量边界和重复删除。","src/runtime/output/store.ts",
+    "this.size -= item.value.length","",
+    `import {OutputStore} from "./src/runtime/output/store"
+test("release only selected task",()=>{
+  const store=new OutputStore(10)
+  const first=store.put("12345","a"),second=store.put("abcde","b")
+  store.forget("b");store.forget("b")
+  const third=store.put("56789","c")
+  expect([first,second,third].map(id=>store.has(id))).toEqual([true,false,true])
+})`),
+  cost:regression("修复缓存写入费用，支持独立写入单价、免费写入和缺省按输入计价。",
+    "检查命中、写入和推理用量未重复计费。","src/runtime/budget/usage.ts",
+    "(price.cacheWrite ?? price.input)","price.input",
+    `import {costOf} from "./src/runtime/budget/usage"
+test("cache pricing",()=>{
+  const u={input:100,output:30,cacheRead:70,cacheWrite:50,total:250,reasoning:20}
+  for(const cacheWrite of [undefined,0,5]) expect(costOf(u,{input:2,output:6,cacheRead:1,cacheWrite})).toBeCloseTo((450+50*(cacheWrite??2))/1e6,10)
+})`),
+  ranking:regression("修复上下文分析中同一路径多次读取只计最后一次的问题，按累计占用排序。",
+    "检查重复调用 ID 的归属及前五个文件排序。","src/runtime/context.ts",
+    "(files.get(path) ?? 0)+tokens","tokens",
+    `import {analyzeContext} from "./src/runtime/context"
+test("group repeated reads",()=>{
+  const messages=["a","b","c","d","e","f","f"].flatMap(path=>[
+    {role:"assistant",content:null,tool_calls:[{id:"x",type:"function",function:{name:"read_file",arguments:JSON.stringify({path})}}]},
+    {role:"tool",tool_call_id:"x",content:"abc"}])
+  const c=analyzeContext(messages,0,0,JSON.stringify)
+  expect(c.files).toHaveLength(5)
+  expect(c.files[0]).toEqual({path:"f",tokens:2*c.results/7})
+})`),
   unicode:{
     goal:"修复分页和命令输出截断时 emoji 被切断的问题，保持 offset 语义。",
     manual:"审查超长输出的头尾是否都保留完整字符。",

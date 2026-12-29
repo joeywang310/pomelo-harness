@@ -1,3 +1,4 @@
+import { numberedPage, sourceRead, type NumberedPage } from "../output/numbered"
 import { VisibleReads, type Coverage, type SearchLine } from "../../tools/files/sections"
 import type { Message } from "../../providers/model"
 import { renderOutput, estimate } from "../output/render"
@@ -27,6 +28,7 @@ const outputRef = /read_tool_output output_id=([a-f0-9-]{36})/
 const folded = new WeakSet<Message>()
 const readIdentities = new WeakMap<Message, string>()
 
+const numbered=new WeakMap<Message,NumberedPage>()
 const receipts=new WeakMap<Message,Coverage>()
 const searchReceipts=new WeakMap<Message,SearchLine[]>()
 export function visibleReads(turn:Turn) {
@@ -37,8 +39,11 @@ export function visibleReads(turn:Turn) {
       rows.push(line)
       result.matches.set(line.identity,rows)
     }
+    const page=numbered.get(m)
+    if (page) result.numbered.push(page)
     const read=receipts.get(m)
     if (!read?.lines.length) continue
+    if (read.initial) result.initial.add(read.key)
     const spans=result.get(read.key)??[]
     spans.push(...read.lines)
     result.set(read.key,spans)
@@ -46,14 +51,29 @@ export function visibleReads(turn:Turn) {
   return result
 }
 
-export function toolMessage({callId,ok,output,readIdentity,skipped,interrupted,coverage,matches}: {
+export function toolMessage({callId,ok,output,name,args,readIdentity,skipped,interrupted,coverage,matches,exitCode,exitSignal}: {
+  name?:string; args?:unknown
+  exitCode?:number; exitSignal?:NodeJS.Signals
   coverage?:Coverage
   matches?:SearchLine[]
   callId: string; ok: boolean; output: string; readIdentity?: string; skipped?: boolean; interrupted?: boolean
 }): Message {
-  const message: Message = { role:"tool", tool_call_id:callId, content:JSON.stringify({ok,output, ...(skipped ? {skipped:true} : interrupted ? {interrupted:true} : {})}) }
+  const message: Message = { role:"tool", tool_call_id:callId, content:JSON.stringify({ok,output,exit_code:exitCode,signal:exitSignal,
+    ...(skipped ? {skipped:true} : interrupted ? {interrupted:true} : {})}) }
   if (readIdentity) readIdentities.set(message,readIdentity)
   if (ok && coverage) receipts.set(message,coverage)
+  if (ok && args && (name==="shell" || name==="read_file") && !output.includes("[truncated ") && !output.includes("[Already ")) {
+    const a=args as {path?:string;command?:string;ranges?:unknown;line_numbers?:boolean;offset?:number;column?:number;limit?:number;verification?:boolean;background?:boolean}
+    if (name==="shell" && typeof a.command==="string" && !a.verification && !a.background) {
+      const source=sourceRead(a.command)
+      if (source) numbered.set(message,numberedPage(source,output))
+    } else if (name==="read_file" && a.path && coverage?.lines.length) {
+      const first=coverage.lines[0]
+      if (a.ranges || a.line_numbers) numbered.set(message,numberedPage({path:a.path,format:"file"},output))
+      else if (coverage.lines.length===1 && first.start===(a.offset??1) && !a.column && (a.limit??0)<=500)
+        numbered.set(message,numberedPage({path:a.path,first:first.start},output,first.end))
+    }
+  }
   if (ok && matches) searchReceipts.set(message,matches)
   return message
 }
@@ -106,7 +126,7 @@ export function pruneTools(turns: Turn[], mode: PruneMode, store?: OutputStore, 
     const shorten = (id?: string) => {
       const brief = repeat ? "[Duplicate file read at cleanup time. Read the file again if needed.]" :
         renderOutput(name, output, 240, undefined, { retained:id })
-      return JSON.stringify({ ok: true, output: brief })
+      return JSON.stringify({ ...JSON.parse(original.content), output: brief })
     }
     const before = estimate(original.content)
     // 预览不能写入存储或挤掉已有的结果。

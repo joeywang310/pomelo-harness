@@ -72,6 +72,46 @@ test("bad context, duplicate paths, traversal, and symlinks fail before writing 
   } finally { await f.close() }
 })
 
+test("分开的同名 Update 只预览和写入一次，依赖中间版本或越过末尾的修改整批拒绝",async()=>{
+  const previews:string[]=[]
+  const f=await fixture({approve:async request=>{previews.push(request.target);return true}})
+  const update="*** Update File: a\n@@\n"
+  const first=update+"-first\n+one\n"
+  try {
+    await f.write("a","first\r\nmiddle\r\nlast\r\n")
+    for (const bad of [
+      update+"-first\n+two",update+"-one\n+two",update.replace(": a",": ./a")+"-last\n+two",
+      update.replace(": a",": A")+"-last\n+two","*** Delete File: a","*** Add File: a\n+two",
+      "*** Update File: a\n*** Move to: moved",update+"-last\n+three\n*** End of File\n"+update+"-middle\n+two"
+    ]) {
+      await expect(f.apply(first+"*** Add File: b\n+new\n"+bad)).rejects.toThrow()
+      expect(await f.read("a")).toBe("first\r\nmiddle\r\nlast\r\n")
+      await expect(f.read("b")).rejects.toThrow()
+    }
+    expect(previews).toHaveLength(0)
+    const summary=await f.apply(first+"*** Add File: b\n+new\n"+update+"-last\n+three")
+    expect(previews).toEqual(["a · b"])
+    expect(summary).toBe("Updated a\nCreated b")
+    expect(await f.read("a")).toBe("one\r\nmiddle\r\nthree\r\n")
+    expect(await f.read("b")).toBe("new\n")
+    expect(()=>parsePatch("*** Begin Patch\n"+first.repeat(33)+"*** End Patch")).toThrow("32")
+  } finally {await f.close()}
+})
+
+test("多文件匹配失败精确指出块和原文行号，提示不回显源码",async()=>{
+  const f=await fixture()
+  try {
+    await f.write("one","before\n")
+    await f.write("two","head\r\nmiddle\r\nunique context marker\r\nbody\r\n")
+    const patch="*** Update File: one\n@@\n-before\n+after\n*** Update File: two\n@@\n-head\n+title\n@@\n unique context marker\n-wrong\n+new"
+    await expect(f.apply(patch)).rejects.toThrow(/hunk 2 of two.+source line 3\./)
+    expect(await f.read("one")).toBe("before\n")
+    expect(await f.read("two")).toContain("head\r\nmiddle")
+    const msg=await f.apply(patch).catch(error=>error.message)
+    expect(msg).not.toContain("unique context marker")
+  } finally {await f.close()}
+})
+
 test("stale edits before and during patch approval never overwrite human changes", async () => {
   let approvals = 0
   const f = await fixture({ approve: async () => { approvals++; await f.write("a", "manual"); return true } })

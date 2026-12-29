@@ -2,7 +2,15 @@ import { taskIntent } from "./intent"
 import type { ToolCall } from "../providers/model"
 import type { Options } from "./session"
 import type { Outcome } from "./scheduler"
-import { renderOutput } from "./output/render"
+import { estimate, renderOutput } from "./output/render"
+
+// 仅识别明确的执行限制，保留“不要修改 Maven 配置”等普通开发需求。
+export function mavenRestriction(prompt:string) {
+  const ban=/(?:不允许|不可以|不要|禁止|不用|无需|别)\s*(?:使用|运行|执行)?\s*(?:maven|mvnw?)\b(?!\s*(?:配置|依赖|插件|版本))|\b(?:without|do not (?:use|run)|don't (?:use|run))\s+(?:maven|mvnw?)\b(?!\s+(?:plugins?|dependencies|settings|profiles?)\b)/i
+  if (ban.test(prompt)) return true
+  if (/(?:允许|可以|改用)\s*(?:使用|运行|执行)?\s*(?:maven|mvnw?)\b|\byou (?:can|may) (?:run|use) (?:maven|mvnw?)\b/i.test(prompt) &&
+      !/(?:不允许|不可以|不能改用)/.test(prompt)) return false
+}
 
 // 仅预读开发任务。上一轮答复只能提供标识符，不能触发命令、指定路径或修改权限。
 export function projectReads(prompt:string,previous:string,options:Options,used:number) {
@@ -36,9 +44,9 @@ export function projectReads(prompt:string,previous:string,options:Options,used:
   const targeted=!review && !relations && !follow && (file || names.length>0)
   const buildOnly=build && !review && !relations && !intent.edit && !follow &&
     !/排查|定位|分析|失败|报错|检查|debug|failure/i.test(prompt)
-  const skipMaven=/(?:不要|禁止|不用|无需|别)\s*(?:使用|运行|执行)?\s*(?:maven|mvnw?)\b|(?:without|do not use)\s+maven/i.test(prompt)
+  const skipMaven=mavenRestriction(prompt)===true
   const needBuildInfo=build && !skipMaven && (buildOnly || intent.required)
-  if (needBuildInfo || !targeted && !buildOnly) read("project_info")
+  if (needBuildInfo || !targeted && !buildOnly && (!skipMaven || review)) read("project_info")
   if (review) read("review_context")
   if (!buildOnly && (!targeted || !file)) read("repo_map",{query:symbols.join(" "),tokens:targeted?320:480})
   if (!buildOnly && symbols.length && !targeted) read("code_nav",{queries:symbols.flatMap(symbol=>[
@@ -81,6 +89,16 @@ export function projectExcerpt({name,ok,output}:Pick<Outcome,"name"|"ok"|"output
       const {markers,modules,maven,settings,java,offline,mavenRoots}=evidence
       text=JSON.stringify({markers,maven,settings,offline,jdk:java?.selected,warnings,mavenRoots,
         modules:modules.map((m:{path:string})=>m.path)})
+    } else if (name==="repo_map") {
+      // 预读只发送一次文件路径和完整的位置。按条目收口，避免裁剪一半的 JSON 或方法名。
+      const locations=evidence.map((s:{path:string;line:number;end:number;signature:string;methods?:string})=>
+        s.path+":"+s.line+"-"+s.end+" "+s.signature+(s.methods?"\nMethods (partial): "+s.methods:""))
+      text=[status,...warnings].join(" ")
+      for (const location of locations) {
+        const next=text+"\n"+location
+        if (estimate(next)>360) break
+        text=next
+      }
     } else if (name==="code_nav") {
       text=JSON.stringify({status,warnings,candidates:evidence.map((item:{symbol:string;action:string;matches:{path:string;line:number}[]})=>
         [item.symbol,item.action,item.matches.map(m=>m.path+":"+m.line)])})

@@ -1,5 +1,6 @@
 import { lookupMiss, type BuildResult } from "./targets"
-import { buildConflict, failedTests, missingTestRunner } from "./verification"
+import { buildConflict, missingTestRunner } from "./verification"
+import { TestSignals } from "./test-signals"
 import type { TrackCommand } from "../../providers/model"
 import { randomUUID } from "node:crypto"
 import { setTimeout as wait } from "node:timers/promises"
@@ -34,17 +35,23 @@ class Job {
   get running() { return this.state.status === "running" }
 
   async start(cwd: string, ms: number) {
+    const tests=new TestSignals(this.command)
+    const missingBefore=!this.tty && missingTestRunner(this.command,cwd)
     this.channel = await openChannel(this.command, cwd, this.tty, {
-      append: text => this.output.append(text),
+      append: (text,stream="stdout") => {
+        tests.append(stream,text)
+        this.output.append(text)
+      },
       close: reason => {
         clearTimeout(this.timeout)
         if (this.running) {
           const output=this.output.read()
-          if (reason!=="exit 0") this.state.failedTests=failedTests(output)
+          const problem=tests.finish(reason==="exit 0")
+          this.state.failedTests=!!problem || (reason!=="exit 0" && tests.junit)
           if (!this.tty && !this.state.verification && !this.output.start && (reason==="exit 1" || reason==="exit 2"))
             this.state.lookupMiss=lookupMiss(this.command,reason,output)
-          if (reason==="exit 127" && !this.tty && missingTestRunner(this.command,cwd)) this.state.missingRunner=true
-          const conflict=reason==="exit 0" && buildConflict(this.command,output)
+          if (reason==="exit 127" && missingBefore && missingTestRunner(this.command,cwd)) this.state.missingRunner=true
+          const conflict=reason==="exit 0" && (buildConflict(this.command,output) ?? problem)
           this.state.status = conflict ? conflict.name+" failure despite exit 0" : reason
           if (this.build) this.state.build=this.build(this.state.status,output)
           this.changed()

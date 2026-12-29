@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { estimate } from "../../runtime/output/estimate"
 import { ranges, sections } from "./sections"
+import { outlineFor } from "../navigation/outline"
 import { maxSize, stale, version, load, save } from "./storage"
 import { patchTool } from "../patch/apply"
 import { createTwoFilesPatch } from "diff"
@@ -40,7 +41,7 @@ export function fileTools(tools: ToolSet, fs: Paths) {
       line_numbers: z.boolean().optional(), ranges:ranges.optional(), refresh:z.boolean().optional() }),
     async (args, signal, _track, read, context) => {
       const {path,snapshot}=args
-      const { target: file, info } = await fs.access(path, "read", signal)
+      const { target: file, info, outside } = await fs.access(path, "read", signal)
       if (!info) throw Error("Not a regular file")
       const stamp=version(info)!
       const identity=JSON.stringify([file,stamp])
@@ -53,18 +54,35 @@ export function fileTools(tools: ToolSet, fs: Paths) {
       finally { if (pending?.get(identity)===bytes) pending.delete(identity) }
       const id=createHash("sha256").update(text).digest("hex").slice(0,16)
       if (snapshot && snapshot!==id) throw Error("stale: file changed. Locate the requested section again.")
-      const key=JSON.stringify([identity,id,!!args.ranges || !!args.line_numbers])
+      const numbered=!!args.ranges || !!args.line_numbers
+      const key=JSON.stringify([identity,id,numbered])
       const visible=context?.visibleReads
       const prior=visible?.get(key)??[]
-      // 默认读取可直接复用带行号的原文。显式要求无行号时保留原始排版。
       const initial=!args.ranges && !args.limit && !args.offset && !args.column && !args.snapshot && !args.refresh
-      const numbered=initial && args.line_numbers===undefined ? visible?.get(JSON.stringify([identity,id,true])) : undefined
+      // 默认首屏仍可见时，切换到区间或从区间续读也能沿用同一版本的完整行。
+      // 显式指定行号格式、列或刷新时仍按请求返回。不能用目录中的行号代替源码。
+      const implicit=initial && args.line_numbers===undefined
+      const alternate=JSON.stringify([identity,id,!numbered])
+      const continuation=args.line_numbers===undefined && !args.refresh && !args.column &&
+        (args.ranges || args.offset) && visible?.initial.has(numbered ? alternate : key)
+      const other=implicit || continuation ? visible?.get(alternate) : undefined
       const matches=args.line_numbers===false && !args.ranges ? undefined : visible?.matches.get(identity)
       // 小文件能一次交付就保留全文，避免为剩余几行多发一次请求。并行批次仍服从总预算。
       const small=text.length<=7200 && estimate(text)<=2400
       const tokens=initial && context && !small ? Math.min(1800,context.tokens) : context?.tokens
-      const {output,lines,spans}=sections(text,args,id,tokens,numbered ? prior.concat(numbered) : prior,matches)
-      context?.cover?.({key,lines})
+      const outline=initial && !outside && !small && !prior.length && !other && args.line_numbers!==false &&
+        tokens && tokens>=550 ? outlineFor(file,tools.javaOutline) : undefined
+      const readPage=(budget?:number)=>sections(text,args,id,budget,other ? prior.concat(other) : prior,matches)
+      const page=outline && tokens ? tokens-Math.min(220,Math.floor(tokens/4)) : tokens
+      let {output,lines,spans}=readPage(page)
+      if (outline && tokens && output.includes("[more lines:")) {
+        const after=(lines.at(-1)?.end??0)+1
+        const extra=await outline(file,text,after,Math.min(240,tokens-estimate(output))).catch(()=>"")
+        signal.throwIfAborted()
+        if (extra) output+=extra
+        else ({output,lines,spans}=readPage(tokens))
+      }
+      context?.cover?.({key,lines,initial:implicit})
       const summary=spans.map(s=>s.start+"-"+s.end).join(", ")
       context?.observe({status:"observed",snapshotId:id,location:path,summary:"请求行 "+summary})
       seen.set(file, stamp)

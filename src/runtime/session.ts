@@ -29,6 +29,7 @@ export type Event =
   | { type: "compacted"; record: Checkpoint }
   | { type: "call"; callId?: string; name: string; requestedName?:string; args: unknown; lane?: Lane; queueMs?: number; parallel?: number; groupParallel?: number; position?: number; executed?: boolean }
   | { type: "tool"; callId?: string; name: string; ok: boolean; output: string; observation?:import("./evidence").Observation; rawChars?: number; truncated?: boolean; refused?: boolean
+      exitCode?:number; exitSignal?:NodeJS.Signals
       rawTokens?: number; sentTokens?: number; captureClipped?: boolean; outputClipped?: boolean; skipped?: boolean; cancelled?: boolean }
   | { type: "notice"; text: string; stage?: {report:string;draft:string} }
   | { type: "retry"; reason: string; source?: "completion" | "check" }

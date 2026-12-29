@@ -49,11 +49,17 @@ export function searchMiss(command:string,exit:string) {
 }
 
 // 只识别静态的读文件、查路径。不能凭 exit 1 就把断言失败、权限错误或脚本当成未找到。
-export function lookupMiss(command:string,exit:string,output:string) {
+export function lookupMiss(command:string,exit:string,output:string):boolean {
   if (exit!=="exit 1" && exit!=="exit 2") return false
   const text=command.trim()
   if (exit==="exit 1" && /^(?:command -v|which) [\w.+/-]+$/.test(text) && !output.trim()) return true
   if (/[\n\r`$;|<>\\]/.test(text)) return false
+  // 允许定位前确认当前目录和干净工作树，仅接受 pwd 的绝对路径和缺文件诊断。
+  const probe=/^pwd\s*&&\s*(?:git status --short\s*&&\s*)?(ls(?: -[a-zA-Z]+)? [\w./@+-]+)$/.exec(text)
+  if (probe) {
+    const rows=output.trim().split(/\r?\n/)
+    return rows.length===2 && rows[0].startsWith("/") && lookupMiss(probe[1],exit,rows[1])
+  }
   const reads=text.split(/\s*&&\s*/)
   if (!reads.every(part=>/^(?:(?:ls|cat|head|tail)(?:\s+-[a-zA-Z0-9]+)*|sed\s+-n\s+(?:'\d+(?:,\d+)?p'|\d+(?:,\d+)?p))(?:\s+[\w./@+-]+)+$/.test(part))) return false
   // 不忽略混合输出，尤其是同一条命令里另外报告的错误。
@@ -99,6 +105,7 @@ export function mavenScope(command:string,cwd:string):MavenScope|undefined {
     else if (/^-Dtest=[\w.]+(?:#[\w]+)?(?:,[\w.]+(?:#[\w]+)?)*$/.test(arg) && !selector)
       selector=arg.slice(7).split(",").sort().join(",")
     else if (arg==="-DskipTests" || arg==="-DskipTests=true") skipTests=true
+    else if (arg==="-DskipTests=false" || arg==="-Dmaven.test.skip=false") continue
     else if (!["-B","-o","-ntp","-q","--offline","--batch-mode","-DfailIfNoTests=false","-Dsurefire.failIfNoSpecifiedTests=false"].includes(arg)
       && !/^-Daether\.enhancedLocalRepository\.trackingFilename=[\w.-]+$/.test(arg)) return
   }
@@ -140,7 +147,10 @@ export function buildResult(scope:MavenScope,snapshotId?:string):BuildResult {
       const rows=[...clean.matchAll(/^\[INFO\] Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)(.*)$/gm)]
       if (rows.some(m=>+m[2] || +m[3])) return {...info,status:"failed",summary:"Maven 测试失败 · "+target}
       if (!rows.some(m=>+m[1]>0 && !m[5].trim()) || rows.some(m=>+m[4]) || tests.some(test=>
-        !rows.some(m=>+m[1]>0 && (m[5].split(" - in ")[1]?.trim().split(".").at(-1)===test || m[5].split(" - in ")[1]?.trim()===test)))) return unknown
+        !rows.some(m=>{
+          const name=/\s+-{1,2} in ([\w.$]+)\s*$/.exec(m[5])?.[1]
+          return +m[1]>0 && (name?.split(".").at(-1)===test || name===test)
+        }))) return unknown
     }
     return {...info,status:"passed",summary:"Maven 命令及日志通过 · "+target}
   }

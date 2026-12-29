@@ -1,11 +1,12 @@
-import { createRequire } from "node:module"
-import { readFile } from "node:fs/promises"
+import { syntaxParser } from "../parser"
+import { rangesText } from "./outline"
 import { basename } from "node:path"
 import { setImmediate as yieldThread } from "node:timers/promises"
 import type { Parser, Node } from "@vscode/tree-sitter-wasm"
 import type { Paths } from "../files/paths"
 import { version } from "../files/storage"
 import { clip } from "../shared"
+import { estimate } from "../../runtime/output/estimate"
 import { digest, files, local, pool, projectFile } from "../project/io"
 
 export interface Location { path:string; line:number; column:number }
@@ -18,6 +19,10 @@ export interface SymbolInfo extends Location {
   owner?:string
   bases?:string
 }
+
+export function methodRanges(symbols:SymbolInfo[],after:number,budget:number) {
+  return rangesText(symbols.filter(s=>s.kind==="method" || s.kind==="constructor"),after,budget)
+}
 interface Parsed {
   path:string
   stamp:string
@@ -25,19 +30,6 @@ interface Parsed {
   symbols:SymbolInfo[]
   references:Map<string,number[]>
   issues:Finding[]
-}
-const requireLocal=createRequire(import.meta.url)
-let ready:Promise<Parser>|undefined
-function javaParser() {
-  // 使用同一发行包的运行时和 Java 语法，避免 Electron 与 Bun 的原生 ABI 差异。
-  return ready??=(async()=>{
-    const wasm:typeof import("@vscode/tree-sitter-wasm")=requireLocal("@vscode/tree-sitter-wasm")
-    const resolve=(file:string)=>requireLocal.resolve("@vscode/tree-sitter-wasm/wasm/"+file)
-    await wasm.Parser.init({locateFile:resolve})
-    const parser=new wasm.Parser()
-    parser.setLanguage(await wasm.Language.load(await readFile(resolve("tree-sitter-java.wasm"))))
-    return parser
-  })()
 }
 
 const classes=["class_declaration","interface_declaration","record_declaration","enum_declaration","annotation_type_declaration"]
@@ -106,6 +98,16 @@ export class JavaIndex {
   private configuration=""
   constructor(private fs:Paths) {}
 
+  // 方法行号只是定位提示，不是已读源码。仅使用本次读取的内容或内容完全一致的语法树结果。
+  async outline(path:string,text:string,after:number,budget:number) {
+    if (budget<50 || Buffer.byteLength(text)>512*1024) return ""
+    const prior=this.cache.get(path)
+    const parsed=prior?.fingerprint===digest(text) ? prior : parse(await syntaxParser("java"),path,text,"")
+    const label="\n[Java method ranges below, partial. Read selected ranges: "
+    const blocks=methodRanges(parsed.symbols,after,budget-estimate(label+"]"))
+    return blocks ? label+blocks+"]" : ""
+  }
+
   clear() {
     this.controller.abort()
     this.controller=new AbortController()
@@ -122,7 +124,7 @@ export class JavaIndex {
     const stamp=version(await this.fs.inspect(target,"read"))!
     const cached=this.cache.get(path)
     if (cached?.stamp===stamp) return cached
-    const parser=await javaParser()
+    const parser=await syntaxParser("java")
     const text=await projectFile(this.fs,path,signal,512*1024)
     signal.throwIfAborted()
     const result=parse(parser,path,text,stamp)

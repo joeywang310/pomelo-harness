@@ -153,3 +153,27 @@ test("后台验证通过才发布，等待期间可取消，进程随后清理",
     } finally { s.dispose() }
   }
 })
+
+test("禁用 Maven 后跳过专用工具及直接命令，明确重新允许后恢复",async()=>{
+  const root=await mkdtemp(join(tmpdir(),"pomelo-maven-limit-"))
+  await writeFile(join(root,"pom.xml"),"<project/>")
+  const tools=await workspace(root,{shell:true})
+  try {
+    let count=0
+    const session=new Session({tools,model:async h=>{
+      count++
+      if (count===1) {
+        expect(h[0].content).toContain("User excluded Maven")
+        return batch(["run_tests",{goal:"test"}],["shell",{command:"cd . && ./mvnw test"}],
+          ["shell",{command:"git_status"}],["shell",{command:"printf 'mvn test'",yield_time_ms:20000}])
+      }
+      const results=h.filter(m=>m.role==="tool").map(m=>JSON.parse(m.content!))
+      expect(results.slice(0,3).every(r=>r.skipped && !r.ok)).toBeTrue()
+      expect(results[3]).toMatchObject({ok:true,output:"mvn test"})
+      expect(h[0].content).toContain("prefer run_tests")
+      return answer("done")
+    },emit:e=>{if(e.type==="tool" && e.output==="mvn test") session.steer("现在允许使用 Maven","A")}},"test")
+    await session.submit("请不要使用 Maven","A")
+    expect(count).toBe(2)
+  } finally {tools.dispose();await rm(root,{recursive:true,force:true})}
+})

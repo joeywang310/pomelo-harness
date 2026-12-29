@@ -1,5 +1,6 @@
 import { parsePatch } from "../tools/patch/parse"
 import type { Outcome } from "./scheduler"
+import { wroteFiles } from "./evidence"
 
 // 规则只给出待验证的反例，不把匹配结果当作测试通过或漏洞证据。
 const checks = [
@@ -11,19 +12,22 @@ const checks = [
     focus:"Check missing and denied identities, a valid authorized case and isolation across users or tenants." },
   { label:"持久化与迁移", match:/\.sql\b|(?:数据(?:库)?|表结构|字段|库表|schema)迁移|删除数据|(?:^|[\\/_.-])migrations?(?:[\\/_.-]|$)|deleteBy|drop\s+table|alter\s+table/i,
     focus:"Check empty and duplicate inputs, partial failure and retry safety using local fixtures. Never mutate real data to verify." },
-  { label:"缓存与去重", match:/缓存|去重|幂等|失效|cache|dedup|idempoten|computeIfAbsent/i,
+  { label:"缓存与去重", match:/缓存|去重|幂等|失效|cache(?!provider\b)|dedup|idempoten|computeIfAbsent/i,
     focus:"Compare hit and miss, duplicate versus conflicting values, failed lookups and a second call with changed input. Assert isolation and ordering." },
+  { label:"多输入与兼容性", match:/多个(?:字段|类型|参数|输入)|多种类型|混合输入|子类型|\b(?:multiple (?:\w+ )?(?:fields|types|parameters|inputs)|mixed inputs?|subtypes?|subclasses)\b/i,
+    focus:"Compare uniform and mixed inputs, including reversed order. Check preserved branches with a non-default option against their original behavior. Keep fixes specific to the affected type." },
   { label:"异常与回退", match:/异常处理|容错|兜底|回退|fallback|catch\s*\(|throw\s+new\s+|onError\b/i,
     focus:"Verify malformed and missing input, the success path and an upstream failure. Distinguish expected fallback from errors that must propagate." }
 ]
 
 function changes(result:Outcome) {
-  if (!result.ok || result.skipped || result.interrupted || /^(Unchanged |No changes$)/.test(result.output)) return []
+  if (!wroteFiles(result)) return []
   const args=result.args as Record<string,unknown>|null
   if (result.name==="apply_patch" && typeof args?.patch==="string") {
     // 只查看实际提交的变更块，不把同一补丁中的测试内容计为生产风险。
     try {
-      return parsePatch(args.patch).map(c=>({
+      const paths=result.appliedPatch && new Set(result.appliedPatch.map(t=>t.path))
+      return parsePatch(args.patch).filter(c=>!paths || paths.has(c.path)).map(c=>({
         path:c.path, to:c.kind==="update" ? c.move : undefined,
         text:c.kind==="add" ? c.text : c.kind==="delete" ? "" :
           c.hunks.flatMap(h=>[...h.before,...h.after]).join("\n")

@@ -18,6 +18,10 @@ const resolve=(...resolved:string[]):Outcome=>({
 test("仅静态只读探测并且退出原因匹配才算未找到",()=>{
   const output="ls: absent-local-runner: No such file or directory\n"
   expect(lookupMiss(probe,"exit 1",output)).toBeTrue()
+  const locate="pwd && git status --short && ls -l absent-local-runner"
+  expect(lookupMiss(locate,"exit 1","/work dir\n"+output)).toBeTrue()
+  expect(lookupMiss(locate,"exit 1","/work\nfatal: git failed\n"+output)).toBeFalse()
+  expect(lookupMiss(locate+" && make test","exit 1","/work\n"+output)).toBeFalse()
   expect(lookupMiss("ls -l absent","exit 2","ls: cannot access 'absent': No such file or directory")).toBeTrue()
   expect(lookupMiss("command -v not-present","exit 1","")).toBeTrue()
   expect(lookupMiss("which not-present","exit 1","")).toBeTrue()

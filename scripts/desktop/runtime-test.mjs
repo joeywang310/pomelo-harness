@@ -43,6 +43,7 @@ const server = createServer(async (req, res) => {
   }
   const answer = body.tools ? "已收到结果" : '{"status":"completed"}'
   const message = { role: "assistant", content: calls.length ? null : answer, tool_calls: calls }
+  if (last.content==="并发") message.reasoning_content="private-fixture-text"
   const input = !body.tools ? 1000 : last.role === "user" ? 6000 : 8000
   res.writeHead(200, { "Content-Type": "application/json" })
   res.end(JSON.stringify({
@@ -146,7 +147,10 @@ try {
   await trigger.click()
   const context = page.getByRole("dialog",{name:"上下文分析器"})
   await context.getByText("2,000 Token · 25%").waitFor()
-  assert.equal(await context.locator(".ctx-part").count(),5)
+  assert.equal(await context.locator(".ctx-part").count(),6)
+  assert.match(await context.innerText(),/回传推理/)
+  assert.match(await context.innerText(),/文件与检索/)
+  assert.doesNotMatch(JSON.stringify(chat),/private-fixture-text/)
   assert.equal(await context.locator(".ctx-rank").count(),5)
   assert.equal(await context.locator(".ctx-trend button").count(),2)
   assert.match(await context.locator(".ctx-step").innerText(),/第 2 轮/)

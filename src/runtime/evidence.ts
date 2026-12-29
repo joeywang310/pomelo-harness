@@ -16,6 +16,10 @@ export interface Observation {
   requirements?: string[]
 }
 export interface ToolContext {
+  // 只接受本地子进程 close 事件，不能从日志正文推断退出码。
+  exited?: (code:number|null,signal:NodeJS.Signals|null)=>void
+  testFailure?: ()=>void
+  appliedPatch?: (targets:import("../tools/patch/parse").PatchTarget[])=>void
   pendingReads?: Map<string,Promise<string>>
   visibleReads?: import("../tools/files/sections").VisibleReads
   match?: (line:import("../tools/files/sections").SearchLine)=>void
@@ -31,6 +35,12 @@ export interface Evidence extends Observation {
 }
 
 const mask=logEncoder([],false)
+export function wroteFiles(result:Outcome) {
+  if (!result.ok || result.skipped || result.interrupted) return false
+  if (result.name==="apply_patch") return result.appliedPatch ? result.appliedPatch.length>0 : result.output!=="No changes"
+  return (result.name==="edit_file" || result.name==="write_file") && !result.output.startsWith("Unchanged ")
+}
+
 export function safeExcerpt(value:string, max=320) {
   const masked:string=JSON.parse(mask(value))
   return clip(masked.replace(/\btoken\s*[:=]\s*[^\s,]+/gi,"token=[redacted]")
@@ -51,7 +61,7 @@ export class EvidenceLog {
     if (name==="update_plan" && ok) {
       this.pending = output.split("\n").filter(line=>/^\[[ >!?]\]/.test(line)).map(line=>safeExcerpt(line,140))
     }
-    const changed = ok && ["edit_file","write_file","apply_patch"].includes(name) && !output.startsWith("Unchanged ")
+    const changed = wroteFiles(result)
     if (changed) this.changes++
     const path = (args as {path?:unknown} | null)?.path
     const row: Observation = observation ?? {

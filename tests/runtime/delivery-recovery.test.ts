@@ -108,6 +108,27 @@ test("empty stop recovery retries once, and never retries filters or length limi
   }
 })
 
+test("写入后连续两次异常 stop 可以继续交付，丢弃错误批次且不回放旧操作",async()=>{
+  const tools=await workspace(".")
+  let writes=0,requests=0
+  tools.set("write_file",tool("mock",z.object({}),async()=>{writes++;return "done"}))
+  const model=chatModel("https://example.org","test","",tools,async(_,init)=>{
+    requests++
+    const {messages}=JSON.parse(String(init.body))
+    if (requests===4) {
+      expect(messages.at(-1).content).toContain("Two consecutive responses")
+      expect(messages.filter((m: {role:string})=>m.role==="tool")).toHaveLength(1)
+    }
+    return Response.json({choices:[{finish_reason:requests===1?"tool_calls":"stop",
+      message:requests===2?{role:"assistant",content:null}:requests===4?answer:call("write_file",{})}]})
+  })
+  try {
+    await new Session({tools,model},"test").submit("edit")
+    expect(writes).toBe(1)
+    expect(requests).toBe(4)
+  } finally {tools.dispose()}
+})
+
 test("a missing runner needs explicit disclosure and cannot hide a failing user check", async () => {
   const tools = await workspace(".",{shell:true})
   tools.set("write_file",tool("mock",z.object({}),async () => "written"))

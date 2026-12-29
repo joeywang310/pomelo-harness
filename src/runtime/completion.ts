@@ -1,6 +1,9 @@
 import { setTimeout as wait } from "node:timers/promises"
 import type { CommandState } from "../providers/model"
-import type { Observation } from "./evidence"
+import { filteredTest, type TestRun } from "../tools/command/test-signals"
+import { runnerOnPath } from "../tools/command/verification"
+import { wroteFiles, type Observation } from "./evidence"
+import { requestedTargets, type PatchTarget } from "../tools/patch/parse"
 import type { Outcome, Registry } from "./scheduler"
 import { searchMiss } from "../tools/command/targets"
 import { taskIntent } from "./intent"
@@ -9,10 +12,9 @@ import { clip } from "../tools/shared"
 type Step = { text: string; status: "pending" | "in_progress" | "completed" | "blocked" | "unverified" }
 interface Plan { steps: Step[]; reason?: string; resolved?: string[] }
 
-function patchPaths(patch: unknown) {
-  if (typeof patch !== "string") return "(invalid)"
-  const paths = [...patch.matchAll(/^\*\*\* (?:Update|Delete|Add) File: (.+)$/gm)].map(match => match[1])
-  return clip(paths.sort().join(", ") || "(invalid)", 1200)
+function patchKey({kind,path,move}:PatchTarget) {
+  // 完整路径参加比较。展示截断、文件名中的逗号和重复文件头都不能让其他操作被抵消。
+  return "patch "+kind+" "+JSON.stringify(path)+(move===undefined ? "" : " to "+JSON.stringify(move))
 }
 
 /**
@@ -25,6 +27,7 @@ export class Completion {
   private reviewOnly=false
   private editRequested=false
   private required=false
+  private requiredPrograms=new Set<string>()
   private get reviewing() { return this.reviewOnly && !this.changed }
   private isFinding(step:Step) {
     return this.reviewing && !this.required && step.status==="blocked" && this.unresolved.some(c=>c.status==="failed" || c.status==="unverified") &&
@@ -36,6 +39,8 @@ export class Completion {
     const intent=taskIntent(prompt)
     this.editRequested ||= intent.edit
     this.required ||= intent.required
+    if (intent.required) for (const [path] of prompt.matchAll(/(?:node_modules\/\.bin|\.?venv\/bin)\/[\w.-]+/g))
+      this.requiredPrograms.add(path)
     this.reviewOnly=(this.reviewOnly || intent.review) && !this.editRequested
   }
 
@@ -62,6 +67,7 @@ export class Completion {
   private omitted = new Set<string>()
   private failures = new Set<string>()
   private mustRerun = new Set<string>()
+  private failedTests = new Map<string,TestRun>()
   private refused = new Set<string>()
   private commands = new Set<CommandState>()
   private finished = new WeakSet<CommandState>()
@@ -88,7 +94,8 @@ export class Completion {
     }
   }
   private exits = new Map<string,string>()
-  private missingRunners = new Set<string>()
+  // 猜错项目内测试程序路径时，记录带原参数的替代命令。执行成功后仍须解释替代原因。
+  private missingRunners = new Map<string,string|undefined>()
   private changed = false
   private aliases = new Map<string, string>()
   private serial = 0
@@ -104,7 +111,7 @@ export class Completion {
   }
 
   private failureLabel(key: string) {
-    if (!key.startsWith("shell ")) return JSON.stringify(key)
+    if (!key.startsWith("shell ")) return JSON.stringify(clip(key,1200))
     const label=JSON.stringify(clip(key,120))
     return this.mustRerun.has(key) ? label+" (must rerun)" : JSON.stringify(this.commandId(key))+" ("+label+")"
   }
@@ -113,12 +120,13 @@ export class Completion {
     this.failures.delete(key)
     this.aliases.delete(key)
     this.mustRerun.delete(key)
+    this.failedTests.delete(key)
     this.exits.delete(key)
     this.missingRunners.delete(key)
   }
 
   // 相同命令按启动顺序结算，不能让旧后台进程的迟到结果改写新一轮验证。
-  private shellExit(command:string,order:number,success:boolean,required:boolean,missing?:boolean,exit?:string) {
+  private shellExit(command:string,order:number,success:boolean,required:boolean,missing?:boolean,exit?:string,test?:TestRun) {
     const key="shell "+command
     const run="command "+command
     if ((this.latest.get(run)??0)>order) return
@@ -126,11 +134,29 @@ export class Completion {
     if (success) {
       this.clearFailure(key)
       this.checks.delete("other "+command)
+      for (const [old,replacement] of this.missingRunners) {
+        if (replacement===command.trim() && (this.latest.get("command "+old.slice("shell ".length))??0)<order)
+          this.missingRunners.set(old,undefined)
+      }
+      // 只接受宿主观察到的非空复测。导入失败可补充进程内 PYTHONPATH，断言失败则不能换环境。
+      if (test?.result==="passed") for (const [old,prior] of this.failedTests) {
+        if (test.target!==prior.target && !test.additional?.includes(prior.target)) continue
+        if (test.pythonPath && prior.result!=="imports") continue
+        const previous="command "+old.slice("shell ".length)
+        if ((this.latest.get(previous)??0)>order) continue
+        this.latest.set(previous,order)
+        this.clearFailure(old)
+      }
       return
     }
+    // 显式验收、不同的错误或未确认的重试，都不能用更弱的证据降级。
+    if (test && (test.result==="failed" || test.result==="imports") &&
+        (!this.mustRerun.has(key) || this.failedTests.get(key)?.result===test.result)) this.failedTests.set(key,test)
+    else this.failedTests.delete(key)
     this.failures.add(key)
-    if (required && !missing) this.mustRerun.add(key)
-    if (missing && !this.mustRerun.has(key)) this.missingRunners.add(key)
+    if ((required && !missing) || (missing && this.requiredPrograms.has(command.trim().split(/\s/,1)[0].replace(/^\.\//,""))))
+      this.mustRerun.add(key)
+    if (missing && !this.mustRerun.has(key)) this.missingRunners.set(key,runnerOnPath(command))
     else this.missingRunners.delete(key)
     if (exit) this.exits.set(key,exit)
     else this.exits.delete(key)
@@ -140,8 +166,13 @@ export class Completion {
     const advice:string[]=[]
     let hasProbe=false
     for (const [index,result] of results.entries()) {
-      if (result.name!=="shell" || result.ok || result.skipped || result.refused || result.interrupted) continue
+      if (result.name!=="shell" || result.skipped || result.refused || result.interrupted) continue
       const command=(result.args as {command?:string}|null)?.command
+      if (result.ok) {
+        if (typeof command==="string" && !result.command && filteredTest(command))
+          advice.push("Call #"+(index+1)+" filtered test output. The exit code can belong to the filter. Run the test directly before reporting a pass.")
+        continue
+      }
       if (result.observation?.status==="observed") continue
       if (!command) {
         advice.push("Diagnose the tool error before retrying. Use only enabled tools with valid parameters.")
@@ -149,10 +180,22 @@ export class Completion {
       }
       const key="shell "+command
       if (!this.failures.has(key)) continue
-      if (this.mustRerun.has(key)) advice.push("Fix and rerun verification #"+(index+1)+". A plan cannot clear it.")
+      const test=this.failedTests.get(key)
+      if (test?.result==="imports") {
+        advice.push("Pytest collection failed at import. Find the project's import root and rerun the same pytest arguments directly. A command-local PYTHONPATH is allowed. Do not create symlinks or change global settings.")
+      } else if (test?.result==="failed") {
+        advice.push("After the fix, run "+(test.runner??"pytest")+" directly with the same arguments and targets.")
+      } else if (this.mustRerun.has(key)) {
+        advice.push("Verification #"+(index+1)+" must pass after the fix. Rerun the exact shell command including setup. Different flags and plan updates cannot clear it.")
+        if (/\bgo\s+test\b/.test(command) && /-overlay[ =]/.test(command) && /vet: open .*: no such file or directory/.test(result.output))
+          advice.push("Go vet could not open an overlay file. Check the backing path before retrying. Do not change global Go settings or disable vet to claim success.")
+      }
       else {
         hasProbe=true
         advice.push("Call #"+(index+1)+" failed ("+this.commandId(key)+").")
+        if (result.missingRunner)
+          advice.push("No test executable at that location. Run the supplied command exactly. Do not create a wrapper or edit dependencies. If this was a superseded probe, explain the successful replacement. Disclose any remaining gap.")
+        if (result.testRun?.result==="missing") advice.push("No tests ran. Verify paths before retrying. Never create placeholder files or directories.")
       }
     }
     if (!advice.length) return
@@ -186,6 +229,7 @@ export class Completion {
   }
 
   get running() { return [...this.commands].filter(c=>c.status === "running").length }
+  get needsRerun() { return this.mustRerun.size>0 }
   get verifying() { return [...this.commands].filter(c=>c.verification && c.status === "running").length }
 
   async waitForVerification(signal: AbortSignal) {
@@ -198,7 +242,8 @@ export class Completion {
     }
   }
 
-  observe({ name, args, ok, refused, command, interrupted, skipped, output, missingRunner, failedTests, observation }: Outcome) {
+  observe(result: Outcome) {
+    const {name,args,ok,refused,command,interrupted,skipped,missingRunner,failedTests,observation,testRun}=result
     if (skipped) return
     this.sequence++
     if (command && !this.started.has(command)) this.started.set(command,this.sequence)
@@ -225,7 +270,7 @@ export class Completion {
       this.refused.add(name)
       return
     }
-    if (ok && ["edit_file","write_file","apply_patch"].includes(name) && !output.startsWith("Unchanged ")) this.changed = true
+    if (wroteFiles(result)) this.changed = true
     if (name === "update_plan" && ok) {
       const { steps: raw, resolved, reason } = args as Plan
       // 注册表对展示文本做了 trim，这里也按用户界面实际展示的名称关联跨轮步骤。
@@ -242,7 +287,7 @@ export class Completion {
             try { const parsed=JSON.parse(value); if (typeof parsed==="string") key=parsed } catch {}
           }
           const original = [...this.aliases].find(([,id]) => id === key)?.[0] ?? key
-          if (!this.mustRerun.has(original)) this.clearFailure(original)
+          if (!this.mustRerun.has(original) && !this.missingRunners.get(original)) this.clearFailure(original)
         }
       }
       this.failures.delete("update_plan")
@@ -254,12 +299,24 @@ export class Completion {
     const input = args as { path?: string; command?: string; verification?:boolean; patch?: string; server?:string; tool?:string } | null
     if (name==="shell") {
       if (input?.command) this.shellExit(input.command,this.sequence,ok,
-        !!input.verification || observation?.status==="unverified" || !!failedTests,missingRunner)
+        !!input.verification || observation?.status==="unverified" || !!failedTests || testRun?.result==="imports" ||
+        testRun?.result==="failed",missingRunner,undefined,
+        input.verification && !ok ? undefined : testRun)
+      return
+    }
+    if (name==="apply_patch") {
+      // 失败时按请求记账。分批重试或追加其他文件时，只消除工具确认已写入的同一操作。
+      if (ok) {
+        for (const target of result.appliedPatch ?? []) this.clearFailure(patchKey(target))
+      } else {
+        const targets=requestedTargets(input?.patch)
+        if (!targets.length) this.failures.add("patch (invalid)")
+        for (const target of targets) this.failures.add(patchKey(target))
+      }
       return
     }
     const key = name === "edit_file" || name === "write_file" ? input?.path && "file " + input.path :
       name === "mcp_call" && input?.server && input.tool ? "mcp " + input.server + " " + input.tool :
-      name === "apply_patch" ? "patch " + patchPaths(input?.patch) :
       name === "update_plan" ? "update_plan" : undefined
     if (!key) return
     if (ok) this.clearFailure(key)
@@ -301,11 +358,20 @@ export class Completion {
     // 上一轮工具消息已经包含错误详情。不要把命令输出作为新用户指令再转发一次。
     for (const key of this.failures) {
       if (this.verificationGap && this.missingRunners.has(key)) continue
-      issues.push(this.failureLabel(key) + " failed" + (this.exits.has(key) ? " (" + this.exits.get(key) + ")" : ""))
+      const test=this.failedTests.get(key)
+      const replacement=this.missingRunners.get(key)
+      issues.push(this.failureLabel(key) + " failed" + (this.exits.has(key) ? " (" + this.exits.get(key) + ")" : "") +
+        (replacement ? " Run the same test via PATH with identical arguments before resolving the missing location, or disclose an optional unverified check." :
+          test?.result==="imports" ? " Restore imports with command-local PYTHONPATH and rerun the same pytest arguments." :
+          test?.result==="failed" ? " Rerun "+(test.runner??"pytest")+" directly with the same arguments." : ""))
     }
     if (!issues.length) return
-    return clip(issues.join("\n"), 3000) +
-      "\nFinish the work and update_plan. For superseded or expected failures call update_plan with reason and resolved containing the exact quoted keys or IDs above. A text explanation alone does not clear a failure. If only optional verification is unavailable after edits, mark it unverified and explain the limitation. Never dismiss a failing assertion or broken build. Never repeat denied operations. Mark blocked if you cannot proceed."
+    const hint=[...this.failures].some(k=>!this.mustRerun.has(k))
+      ? " For superseded probes only, use update_plan with reason and resolved containing the quoted keys or IDs."
+      : ""
+    return clip(issues.join("\n"), 3000) + "\nFinish outstanding steps." + hint +
+      (this.mustRerun.size>this.failedTests.size ? " Rerun the exact failed command after correcting the cause. Changing flags or the plan cannot replace it." : "") +
+      " Never dismiss a failed assertion or broken build, or repeat denied operations. Report [PARTIAL] if blocked."
   }
 
   retry(reason: string) {

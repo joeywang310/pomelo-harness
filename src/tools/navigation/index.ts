@@ -8,7 +8,7 @@ import { path, tool } from "../shared"
 import { digest, local, projectFile } from "../project/io"
 import { referenceRank } from "./rank"
 import { JavaService } from "./jdt"
-import { JavaIndex, type Finding, type Location } from "./syntax"
+import { JavaIndex, methodRanges, type Finding, type Location } from "./syntax"
 
 type Scan=Awaited<ReturnType<JavaIndex["scan"]>>
 const paths=z.array(path).min(1).max(12)
@@ -23,30 +23,53 @@ function ranked(scan:Scan,query:string,changed:string[],budget:number) {
   const tokens=new Set(query.match(/[\p{L}_$][\p{L}\p{N}_$]*/gu)??[])
   const ranks=referenceRank(scan.entries,tokens,changed)
   const related=new Set<string>()
+  const accessors=new Map<string,string>()
   for (const entry of scan.entries) {
     if (changed.includes(entry.path) || entry.symbols.some(s=>tokens.has(s.name))) {
-      for (const s of entry.symbols) related.add(s.name)
+      for (const s of entry.symbols) {
+        related.add(s.name)
+        if (s.kind==="variable_declarator" && s.owner && tokens.has(s.name)) {
+          const suffix=s.name[0].toUpperCase()+s.name.slice(1)
+          for (const prefix of ["get","set","is"]) accessors.set(prefix+suffix,s.owner)
+        }
+      }
       for (const key of entry.references.keys()) if (/^[A-Z]/.test(key)) related.add(key)
     }
   }
   const names=changed.map(p=>basename(p,".java"))
+  // 无明确符号的小型源码树中，优先给出有同名测试的生产类。引用多的 DTO 不一定是修改入口。
+  const overview=!tokens.size && !changed.length && scan.entries.length<=80
+  const tested=new Set(overview ? scan.entries.filter(e=>/(?:^|\/)test\/.*Tests?\.java$/.test(e.path))
+    .map(e=>basename(e.path).replace(/Tests?\.java$/,"")) : [])
   const rows=scan.entries.flatMap(entry=>{
     const candidate=entry.path.includes("/test/") && names.some(n=>basename(entry.path).includes(n))
     const neighbor=entry.symbols.some(s=>related.has(s.name)) || [...tokens].some(t=>entry.references.has(t))
+    const paired=tested.has(basename(entry.path,".java"))
+    const testClass=overview && entry.path.includes("/test/") && /Tests?\.java$/.test(entry.path)
+    // Lombok 生成的访问器没有源码声明。只在引用了字段所属类型的文件中提示可能的调用方法。
+    const lines=new Set<number>()
+    for (const [name,owner] of accessors) {
+      if (!entry.references.has(owner)) continue
+      const points=entry.references.get(name)??[]
+      for (let i=0;i<points.length;i+=2) lines.add(points[i])
+    }
     return entry.symbols.map(s=>{
       const exact=tokens.has(s.name)
-      const reason=exact?"symbol":changed.includes(s.path)?"changed":candidate?"test":neighbor?"related":"structure"
+      const caller=s.kind==="method" && lines.size>0 && [...lines].some(line=>s.line<=line && line<=s.end)
+      const reason=exact?"symbol":changed.includes(s.path)?"changed":candidate?"test":neighbor||caller?"related":"structure"
       const score=(exact?100:0)+(changed.includes(s.path)?60:0)+(candidate?45:0)+(neighbor?30:0)+
-        (related.has(s.name)?15:0)+(!s.owner?12:0)-(s.kind==="variable_declarator"?16:0)
-      return {score,rank:ranks.get(entry.path) ?? 0,row:{path:s.path,line:s.line,column:s.column,end:s.end,signature:s.signature,owner:s.owner,reason}}
+        (caller?45:0)+(related.has(s.name)?15:0)+(!s.owner?12+(paired?10:testClass?5:0):0)-(s.kind==="variable_declarator"?16:0)
+      return {score,rank:ranks.get(entry.path) ?? 0,entry,paired,row:{path:s.path,line:s.line,column:s.column,end:s.end,signature:s.signature,owner:s.owner,reason}}
     })
   }).sort((a,b)=>b.score-a.score || b.rank-a.rank || a.row.path.localeCompare(b.row.path) || a.row.line-b.row.line)
   const result=[]
-  for (const {row,score} of rows) {
+  for (const {row,score,entry,paired} of rows) {
     if (score<=12 && result.length && (tokens.size || changed.length)) break
-    budget-=estimate(JSON.stringify(row))+1
+    const cost=estimate(JSON.stringify(row))+1
+    const methods:string=paired && !result.length ? methodRanges(entry.symbols,1,Math.min(160,budget-cost-10)) : ""
+    budget-=cost+(methods?estimate(methods)+10:0)
     if (budget<0 && result.length) break
-    result.push(row)
+    result.push(methods?{...row,methods}:row)
   }
   return result
 }
@@ -84,6 +107,7 @@ export function compare(issues:Finding[],baseline?:Finding[]) {
 
 export function navigationTools(tools:ToolSet,fs:Paths) {
   const index=new JavaIndex(fs)
+  tools.javaOutline=(file,text,after,budget)=>index.outline(relative(fs.cwd,file),text,after,budget)
   const service=new JavaService(fs)
   const history=new Map<string,{scope:string;issues:Finding[]}>()
   const clear=()=>{service.close();index.clear();history.clear()}

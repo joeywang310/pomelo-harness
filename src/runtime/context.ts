@@ -9,6 +9,8 @@ export interface ContextSnapshot {
   tools: number
   user: number
   history: number
+  replayedReasoning?: number
+  resultGroups?: { reads:number; commands:number; other:number }
   summary?: number
   results: number
   files: { path: string; tokens: number }[]
@@ -18,7 +20,7 @@ export interface ContextSnapshot {
 }
 
 export function estimatedSize(c: ContextSnapshot) {
-  return c.system + c.tools + c.user + c.history + c.results + (c.summary ?? 0)
+  return c.system + c.tools + c.user + c.history + c.results + (c.summary ?? 0) + (c.replayedReasoning ?? 0)
 }
 
 export function inputSize(c: ContextSnapshot) {
@@ -35,6 +37,8 @@ export function analyzeContext(messages: readonly Message[], start: number, tool
   let index = 0
   for (const [i,m] of messages.entries()) {
     if (m.role === "assistant") {
+      // Chat Completions 会回传推理字段。只统计长度，不交给日志编码器。
+      if (m.reasoning_content) c.replayedReasoning=(c.replayedReasoning ?? 0)+estimate(m.reasoning_content)
       c.history += estimate(JSON.stringify({role:m.role, content:m.content, tool_calls:m.tool_calls}))
       for (const call of m.tool_calls ?? []) {
         const { name, arguments: args } = call.function
@@ -54,6 +58,10 @@ export function analyzeContext(messages: readonly Message[], start: number, tool
     else if (m.role === "tool") {
       c.results += tokens
       const { name, path } = calls.get(m.tool_call_id) ?? {name:"未知工具"}
+      const groups=c.resultGroups ??= { reads:0, commands:0, other:0 }
+      if (["read_file","Read","grep","glob","list_dir","repo_map","code_nav"].includes(name)) groups.reads+=tokens
+      else if (["shell","process_output","run_tests","test_results"].includes(name)) groups.commands+=tokens
+      else groups.other+=tokens
       if (path) files.set(path,(files.get(path) ?? 0)+tokens)
       c.largest.push({ name, path, tokens, index: ++index })
       calls.delete(m.tool_call_id)

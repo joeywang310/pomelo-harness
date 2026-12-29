@@ -96,3 +96,16 @@ test("实际 Shell 前后台联动、同范围验证、编辑后过期",async()=
     expect(c.inspect()).toBeUndefined()
   } finally {tools.dispose();await rm(app.root,{recursive:true,force:true})}
 },15000)
+
+test("支持显式启用 Surefire 和新版类名格式，零执行、只编译及错选类仍不确认",()=>{
+  const command="mvn -o -pl web -am -DskipTests=false -Dtest=QueryTest -Dsurefire.failIfNoSpecifiedTests=false test"
+  expect(scope(command).target).toBe(scope(command.replace("-DskipTests=false","-Dmaven.test.skip=false")).target)
+  expect(mavenScope(command.replace("-DskipTests=false","-DskipTests=true"),"/project")).toBeUndefined()
+  const verify=buildResult(scope(command),"snapshot")
+  const line="[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0"
+  const rows=line+" -- Time elapsed: 0.21 s -- in pkg.QueryTest\n"+line+"\n"+passed
+  expect(verify("exit 0",rows).status).toBe("passed")
+  for (const bad of [passed,rows.replace("QueryTest","AnotherQueryTest"),rows.replaceAll("run: 3","run: 0"),
+    rows.replaceAll("Skipped: 0","Skipped: 3"),line+"\n"+passed])
+    expect(verify("exit 0",bad).status).toBe("unverified")
+})

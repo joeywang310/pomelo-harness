@@ -8,6 +8,8 @@ import { backgroundTools } from "./background"
 import { environment, killGroup } from "./child"
 import type { Paths } from "../files/paths"
 import { CommandOutput } from "./output"
+import { TestSignals } from "./test-signals"
+import type { ToolContext } from "../../runtime/evidence"
 import { authorize, captureLimit, MissingTestRunner, path, tool } from "../shared"
 
 interface RunOptions {
@@ -32,6 +34,7 @@ export function run(file: string, args: string[], options: RunOptions): Promise<
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {
     const grouped = process.platform !== "win32"
+    const missingBefore = file==="/bin/sh" && args[0]==="-c" && missingTestRunner(args[1],cwd)
     // 只传入运行命令所需的部分环境变量，避免直接继承模型密钥。子进程仍有用户的文件权限。
     const child = spawn(file, args, {
       cwd, detached: grouped, stdio: ["ignore", "pipe", "pipe"],
@@ -82,16 +85,24 @@ export function run(file: string, args: string[], options: RunOptions): Promise<
       options.onExit?.(code,sig)
       if (failure) reject(failure)
       else if (stopped || (code !== null && accept.includes(code))) resolve(output.value())
-      else if (code === 127 && file === "/bin/sh" && args[0] === "-c" && missingTestRunner(args[1], cwd)) {
+      else if (code === 127 && missingBefore && missingTestRunner(args[1], cwd)) {
         reject(new MissingTestRunner("Exit 127: test runner unavailable. Report unverified with reason if optional.\n" + output.value()))
       } else reject(Error((sig ? "Signal " + sig : "Exit " + code) + "\n" + output.value()))
     })
   })
 }
 
-export async function shell(command: string, cwd: string, signal: AbortSignal, timeout = 60_000, maxOutput = 14_000) {
-  const output=await run("/bin/sh", ["-c", command], { cwd, signal, timeout, maxOutput })
-  const conflict=buildConflict(command,output)
+export async function shell(command: string, cwd: string, signal: AbortSignal, timeout = 60_000, maxOutput = 14_000,
+  context?:Pick<ToolContext,"exited"|"testFailure">) {
+  const tests=new TestSignals(command)
+  const output=await run("/bin/sh", ["-c", command], { cwd, signal, timeout, maxOutput,
+    observe:(stream,chunk)=>tests.append(stream,chunk),
+    onExit:(code,sig)=>{
+      context?.exited?.(code,sig)
+      if (tests.finish(code===0) || tests.junit) context?.testFailure?.()
+    }
+  })
+  const conflict=buildConflict(command,output) ?? tests.problem
   if (conflict) throw new UnconfirmedBuild(conflict,output)
   return output
 }
@@ -101,7 +112,7 @@ export function processTools(tools: ToolSet, fs: Paths) {
   if (policy.shell || policy.approve) {
     const start = backgroundTools(tools, cwd, policy)
     tools.set("shell", tool(
-      "Run /bin/sh in the project. Foreground timeout 60s (max 300s). Use background for servers or stdin (default 30 min, max 24h), tty for interactive terminals. Foreground calls already wait for exit. Set verification=true on background tests/builds that must finish before delivery. Read status via process_output.",
+      "Run /bin/sh in the project. Foreground waits up to 60s (max 300s). Run tests separately from setup. Background for servers or stdin (30 min, max 24h), tty for terminals. Set verification=true for background tests/builds. Failed verification requires a successful rerun of the same command. Read status via process_output.",
       z.strictObject({
         command: z.string().min(1).max(32000), timeout_ms: z.int().min(100).max(86_400_000).optional(),
         background: z.boolean().optional(), verification: z.boolean().optional(), tty: z.boolean().optional(), yield_ms: z.int().min(0).max(10000).optional()
@@ -116,7 +127,7 @@ export function processTools(tools: ToolSet, fs: Paths) {
         signal.throwIfAborted()
         if (background) return start(command, timeout, tty, yield_ms, verification, signal, track, build)
         try {
-          const output=await shell(command, cwd, signal, timeout, captureLimit)
+          const output=await shell(command, cwd, signal, timeout, captureLimit,context)
           if (build) context?.observe(build("exit 0",output))
           return output || "(exit 0, no output)"
         } catch (error) {
@@ -132,9 +143,13 @@ export function processTools(tools: ToolSet, fs: Paths) {
       { cwd, signal, timeout: 15_000, maxOutput: captureLimit })
   }
 
-  tools.set("git_status", tool("Show staged, unstaged and untracked paths under the workspace.",
-    z.strictObject({}), async (_, signal) =>
-      await git(["status", "--short", "--untracked-files=normal", "--ignore-submodules=all", "--", "."], signal) || "Clean working tree"))
+  tools.set("git_status", tool("Show staged, unstaged and untracked files. Optional workspace path.",
+    z.strictObject({path:path.optional()}), async ({path="."}, signal) => {
+      const {target,outside}=fs.locate(path)
+      if (outside) throw Error("git_status is limited to the workspace")
+      return await git(["status", "--short", "--untracked-files=normal", "--ignore-submodules=all", "--", relative(cwd,target) || "."], signal) ||
+        (target===cwd ? "Clean working tree" : "No changes in this scope")
+    }))
 
   tools.set("git_diff", tool("Review tracked changes. Set staged for the index, stat for a summary, or path for a single path. Use git_status to find new untracked files.",
     z.strictObject({ staged: z.boolean().optional(), stat: z.boolean().optional(), path: path.optional() }),

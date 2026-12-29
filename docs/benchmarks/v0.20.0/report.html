@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<meta name="color-scheme" content="light">
+<title>Pomelo Harness · 24 题双轮对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#192f38;background:#f7f8f6;font:15px/1.56 -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;font-variant-numeric:tabular-nums}
+:root{--ink:#152e38;--teal:#087467;--orange:#a74715;--soft:#546770;--rule:#dae2e1;--paper:#fff;--peer:#8793a9}
+a{color:#076557;text-decoration:underline;text-underline-offset:3px}a:hover{color:#133548}main,header>div{max-width:1256px;margin:auto;padding:0 36px}
+header{background:var(--ink);color:white}header>div{display:flex;align-items:center;justify-content:space-between;min-height:62px;gap:12px}header span{font-size:12px;letter-spacing:.065em;color:#c7d6d9}header strong{font-size:16px;font-weight:650}header i{display:inline-block;border-radius:60% 45% 50% 50%;width:15px;height:15px;background:#f4b752;box-shadow:inset -4px 2px #e59940;margin-right:10px;vertical-align:-1px}
+h1,h2,p{margin:0}h1{letter-spacing:-.03em;font-size:clamp(26px,3.3vw,38px);line-height:1.3;font-weight:680}h2{font-size:20px;font-weight:650}
+.intro{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;padding:34px 0 24px}.intro p{margin-top:9px;max-width:770px;color:var(--soft)}.intro nav{white-space:nowrap;font-size:13px;display:flex;gap:16px;padding-bottom:3px}.intro nav a{text-decoration:none;border-bottom:1px solid #9bc4ba}
+.controls,.line,.chips{display:flex;flex-wrap:wrap;align-items:center;gap:10px}.line{justify-content:space-between;gap:10px;margin:12px 0}.controls{justify-content:space-between;margin-bottom:16px}.chips{gap:6px}
+button,input,select{font:inherit;color:inherit}button,select{cursor:pointer;border:1px solid #d0dcda;background:white;border-radius:7px;padding:8px 12px;font-size:14px}button:hover,select:hover{border-color:var(--teal)}button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #d88422;outline-offset:3px}
+button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+label{font-size:13px;color:var(--soft);display:inline-flex;align-items:center;gap:7px}select{padding:7px 9px;color:var(--ink);min-height:37px}
+.metrics{background:var(--paper);border:1px solid var(--rule);border-radius:12px;display:grid;grid-template-columns:repeat(4,1fr);padding:22px 0}
+.metric{padding:0 24px;border-left:1px solid var(--rule);min-width:0}.metric:first-child{border:0}.metric strong{display:block;letter-spacing:-.025em;line-height:1.3;font-size:clamp(23px,2.6vw,35px);margin:6px 0 4px}.metric small,.metric span{color:var(--soft);font-size:13px}.metric span{display:inline-block;font-size:14px;font-weight:500}.metric b,.delta{font-size:13px;white-space:nowrap}.good{color:var(--teal)}.bad{color:var(--orange)}
+#insight{padding:14px 16px;border-left:3px solid var(--teal);background:#eaf3ee;font-size:14px;margin:16px 0 28px;line-height:1.7}
+.tablebox{border-radius:10px;border:1px solid var(--rule);background:white;overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap;text-align:right}
+th,td{padding:11px 13px;border-bottom:1px solid #e7ecec}th{background:#edf1ef;font-weight:500;color:var(--soft);font-size:13px}th:first-child,td:first-child{text-align:left}tr:last-child td{border-bottom:0}tr.emphasis{background:#eff8f4;color:#045a50;font-weight:600}.explain{color:var(--soft);font-size:13px;margin:10px 0 27px}
+.tools{display:flex;flex-wrap:wrap;gap:10px}.legend{display:flex;align-items:center;gap:16px;font-size:12px;color:var(--soft);flex-wrap:wrap}.legend i{display:inline-block;width:14px;height:7px;margin-right:5px;border-radius:2px;background:var(--teal)}.legend i.alt{background:var(--peer)}.tasklist{background:#fff;border-radius:10px;border:1px solid var(--rule);overflow:hidden}
+.row{display:grid;grid-template-columns:minmax(200px,1.28fr) 128px 130px minmax(220px,1.35fr) 80px 16px;gap:12px;align-items:center;padding:13px 18px}.row em{font-size:12px;color:var(--soft);font-weight:400;font-style:normal;display:block}
+.key{background:#eef2f0;font-size:12px;color:var(--soft);padding-top:9px;padding-bottom:9px}.row>div:first-child{font-weight:580}.row>div:not(:first-child){text-align:right}.row>div{min-width:0}.row b{font-weight:600}details{border-top:1px solid var(--rule)}details[open]{background:#f5faf8}summary{list-style:none;cursor:pointer}summary::-webkit-details-marker{display:none}summary:hover{background:#f5f9f7}summary:after{content:'＋';color:var(--soft)}details[open] summary:after{content:'−'}
+.bars div{display:grid;grid-template-columns:1fr 85px;gap:4px;align-items:center;font-size:13px}.bars div i{height:7px;background:var(--teal);border-radius:0 2px 2px 0}.bars div+div{color:var(--soft)}.bars div+div i{background:var(--peer)}
+.tag{display:inline-block;font-size:12px;border-radius:5px;padding:3px 8px;background:#edf6f3;color:#11655c}.tag.warn{background:#fff2e8;color:#91400f}.tag.dim{background:#eef1f5;color:#485f70}
+.detail{padding:0 18px 18px;font-size:13px}.detail p{margin:6px 0 10px}.detail table{font-size:13px}.detail tr:nth-child(even){background:#fafbfb}.detail td,.detail th{padding:8px 12px}.foot{font-size:13px;color:var(--soft);line-height:1.9;margin:28px 0 40px}.foot p{margin:6px 0}.foot a{margin-right:15px}.empty{padding:28px;color:var(--soft);text-align:center}.guard{font-size:13px;color:var(--soft)}.scroll{overflow:auto}
+@media(max-width:960px){th:first-child,td:first-child{position:sticky;left:0;box-shadow:1px 0 var(--rule);background-color:white}th:first-child{background:#edf1ef}tr.emphasis td:first-child{background:#eff8f4}.detail tr:nth-child(even) td:first-child{background:#fafbfb}main,header>div{padding:0 20px}.intro{display:block}.intro nav{margin-top:14px}.metrics{grid-template-columns:1fr 1fr;row-gap:20px}.metric:nth-child(3){border:none}.row{grid-template-columns:1fr minmax(86px,.5fr) minmax(110px,.65fr) minmax(160px,1fr) 67px 12px;gap:8px;padding:12px}.bars div{grid-template-columns:1fr 75px}}
+@media(max-width:710px){main,header>div{padding:0 14px}header span{font-size:11px;letter-spacing:0}header strong{font-size:14px}.intro{padding:24px 0 16px}.intro p{font-size:14px}.chips button{font-size:13px;padding:7px 9px}.metric{padding:0 12px}.metric b{font-size:12px}.metric small{display:block;font-size:12px}.metric strong{font-size:24px}.metric span{font-size:13px}.metrics{padding:16px 0}.row{grid-template-columns:minmax(0,1fr) minmax(90px,auto) 16px;position:relative;column-gap:6px;row-gap:8px}.row>div:first-child{grid-column:1;grid-row:1}.row>div:nth-child(2){grid-column:1;grid-row:2;text-align:left}.row>div:nth-child(3){grid-column:2;grid-row:1;text-align:right}.row>div:nth-child(4){grid-column:1/3;grid-row:3}.row>div:nth-child(5){grid-column:2;grid-row:2}.row:after{grid-column:3;grid-row:1}.row .bars div{grid-template-columns:1fr 88px}.key{display:none}#tasks details:first-child{border-top:0}.tools{gap:7px}.detail{padding:0 12px 12px}.detail td,.detail th{padding:7px 9px}select{font-size:13px;max-width:176px}.intro nav{gap:11px}.line h2{font-size:18px}.tablebox table{font-size:13px}.controls .chips:last-child{flex-wrap:wrap}.tag{font-size:12px}.foot a{white-space:nowrap}}
+@media print{header{color:#142e38;background:white}.controls,.tools,.intro nav{display:none}main{padding:0}.tablebox{overflow:visible}table,th,td{font-size:10px;padding:4px}.row{font-size:11px;grid-template-columns:1fr 80px 84px 1fr 64px 13px}.bars div{font-size:11px}details{break-inside:avoid}.metric{padding:0 12px}.foot{break-inside:avoid}}
+</style></head>
+<body><header><div><strong><i></i>Pomelo Harness</strong><span>v0.20.0　2026.12.29</span></div></header>
+<main>
+<div class="intro"><div><h1>同一模型，24 道题各跑两轮</h1><p>六个公开测试集，四个本地后端工程。主对照 144 次，另保留 48 次中间版结果。</p></div>
+<nav><a href="https://github.com/joeywang310/pomelo-harness/blob/v0.20.0/docs/harness-evaluation.md">评测方法</a><a id="download" download="results.csv">下载明细</a></nav></div>
+<div class="controls"><div class="chips" id="scope" role="group" aria-label="比较范围"><button data-k="all" aria-pressed="true">全部 24 题</button><button data-k="public" aria-pressed="false">公开 18 题</button><button data-k="local" aria-pressed="false">后端 6 题</button><button data-k="new" aria-pressed="false">新增 4 题</button></div>
+<div class="chips"><label>对照版本<select id="peer"><option value="DSH">DeepSeek Harness</option><option value="before">初始工作区</option><option value="interim">中间版</option></select></label><label>轮次<select id="round"><option value="AB">两轮</option><option>A</option><option>B</option></select></label></div></div>
+<section aria-label="候选版摘要" id="summary" class="metrics"></section>
+<p id="insight" aria-live="polite"></p>
+<section><div class="line"><h2>四组结果</h2><span class="guard" id="sub"></span></div>
+<div class="tablebox" tabindex="0"><table id="cohorts" aria-label="各版本结果"><thead><tr><th>版本</th><th>达标</th><th>主检查全过</th><th>扩展达标</th><th>CLI 正常</th><th>请求</th><th>总 token</th><th>未缓存输入</th><th>输出</th></tr></thead><tbody></tbody></table></div>
+<p class="explain">达标要求补丁范围正确且满足参考检查。扩展达标还要通过补充检查。后端一项历史回归在参考版也失败，主检查全过会扣除该项。总 token 含缓存读取，不能按同比例换算费用。</p></section>
+<section><div class="line"><h2>逐题对照</h2><div class="tools">
+<label>用量<select id="unit"><option value="total">总 token</option><option value="uncached">未缓存输入</option><option value="output">输出</option><option value="requests">模型请求</option></select></label>
+<label>筛选<select id="filter"><option value="all">全部题目</option><option value="issues">候选有未通过项</option><option value="miss">候选未达标</option><option value="more">候选用量更高</option><option value="both">双方每轮都达标</option></select></label>
+<label>排序<select id="sort"><option value="default">按测试集</option><option value="savings">节省最多</option><option value="loss">增加最多</option><option value="high">候选用量最高</option></select></label></div></div>
+<div class="line"><p class="guard" id="visible"></p><div class="legend"><span><i></i>Pomelo v0.20.0</span><span><i class="alt"></i><span id="alt"></span></span><span>每题按较大值缩放</span></div></div>
+<div class="tasklist"><div class="row key"><div>题目　展开查看分数</div><div>候选主检查</div><div>候选结果</div><div id="unitTitle">总 token</div><div>变化</div></div><div id="tasks"></div></div></section>
+<div class="foot"><p><strong>如何解读</strong>　A、B 分别为独立轮次。题面与初始源码按题一致，模型为 deepseek-v4.1-flash-1214。协议、缓存、采样和机器负载均可能不同。候选冻结后新增三道 SWE-bench Lite 和一项后端需求，样本不足以判断总体排名。</p>
+<p>数据嵌入此页，离线可用。明细已匿名化。后端使用隔离快照和本地依赖，未进行服务联调。</p>
+</div>
+</main><noscript>请打开同目录中的 README.md 查看静态结果。</noscript>
+<script id="labels" type="application/json">{
+  "names": {
+    "before": "初始工作区",
+    "interim": "中间版",
+    "Pomelo": "Pomelo v0.20.0",
+    "DSH": "DeepSeek Harness"
+  },
+  "order": [
+    "before",
+    "interim",
+    "Pomelo",
+    "DSH"
+  ],
+  "cases": {
+    "tornado-5": [
+      "Tornado 5",
+      ""
+    ],
+    "tornado-9": [
+      "Tornado 9",
+      ""
+    ],
+    "fastapi-8": [
+      "FastAPI 8",
+      ""
+    ],
+    "fastapi-9": [
+      "FastAPI 9",
+      "候选两轮均通过 608 个回归，扩展探针中的表单与文件媒体类型各缺一项。"
+    ],
+    "fastapi-16": [
+      "FastAPI 16",
+      ""
+    ],
+    "FIND_FIRST_IN_SORTED": [
+      "QuixBugs · 首个匹配",
+      ""
+    ],
+    "QUICKSORT": [
+      "QuixBugs · 快速排序",
+      ""
+    ],
+    "LEVENSHTEIN": [
+      "QuixBugs · 编辑距离",
+      ""
+    ],
+    "pallets__flask-5014": [
+      "Flask 5014",
+      ""
+    ],
+    "pytest-dev__pytest-10051": [
+      "pytest 10051",
+      ""
+    ],
+    "django__django-14122": [
+      "Django 14122",
+      ""
+    ],
+    "gin-gonic__gin-3820": [
+      "Gin 3820",
+      "显式空文件和缺失字段行为不同，四组的两轮都未通过 TestMappingBaseTypes。"
+    ],
+    "express-5": [
+      "Express 5",
+      "控制端口分配后 A 轮出现一次超时。统一复跑八份补丁均通过，保留原始分数。"
+    ],
+    "express-10": [
+      "Express 10",
+      "原始套件中回环请求有波动。扩展检查使用控制监听端口分配的同一套件。"
+    ],
+    "express-26": [
+      "Express 26",
+      ""
+    ],
+    "pallets__flask-4992": [
+      "Flask 4992",
+      "题面示例与参考实现采用不同关键字。按上游 text=False 评分。"
+    ],
+    "django__django-12908": [
+      "Django 12908",
+      "缺陷版本已经通过两个目标中的一个，仍核对全部 27 个标识。"
+    ],
+    "pytest-dev__pytest-11143": [
+      "pytest 11143",
+      "两条参数化用例映射到同一标识，另核对 116 个完整用例名。"
+    ],
+    "backend-01": [
+      "后端 01",
+      ""
+    ],
+    "backend-02": [
+      "后端 02",
+      "历史参考修复本身为 16/17，达标需要与参考通过、失败及跳过集合一致。"
+    ],
+    "backend-03": [
+      "后端 03",
+      ""
+    ],
+    "backend-04": [
+      "后端 04",
+      ""
+    ],
+    "backend-05": [
+      "后端 05",
+      ""
+    ],
+    "backend-06": [
+      "后端 06",
+      "历史依赖未在本地缓存。用两版接口相同的依赖复核，未做业务联调。"
+    ]
+  }
+}</script>
+<script id="data" type="text/plain">
+suite,task,cohort,round,added_after_freeze,base_passed,reference_passed,passed,checks,matched,all_green,strict,agent_exit_ok,requests,input,cached,uncached,output,reasoning,total,seconds,extra_passed,extra_checks,first_passed,first_checks,graded_passed,graded_checks
+BugsInPy,tornado-5,before,A,0,2,3,3,3,1,1,1,1,6,44506,34048,10458,2649,1621,47155,18.32,10,10,,,,
+BugsInPy,tornado-5,before,B,0,2,3,3,3,1,1,1,1,6,40511,31744,8767,1899,1254,42410,15.876,10,10,,,,
+BugsInPy,tornado-5,interim,A,0,2,3,3,3,1,1,1,1,6,40879,32000,8879,1866,959,42745,14.018,10,10,,,,
+BugsInPy,tornado-5,interim,B,0,2,3,3,3,1,1,1,1,6,45684,35968,9716,2428,1483,48112,15.948,10,10,,,,
+BugsInPy,tornado-5,Pomelo,A,0,2,3,3,3,1,1,1,1,7,52152,44032,8120,2176,1289,54328,15.739,10,10,,,,
+BugsInPy,tornado-5,Pomelo,B,0,2,3,3,3,1,1,1,1,7,57627,48000,9627,1435,520,59062,12.982,10,10,,,,
+BugsInPy,tornado-5,DSH,A,0,2,3,3,3,1,1,1,1,6,37314,32768,4546,3014,2309,40328,20.348,10,10,,,,
+BugsInPy,tornado-5,DSH,B,0,2,3,3,3,1,1,1,1,9,63762,58112,5650,2493,1539,66255,19.06,10,10,,,,
+BugsInPy,tornado-9,before,A,0,11,12,12,12,1,1,1,1,5,26900,19968,6932,642,102,27542,6.832,39,39,,,,
+BugsInPy,tornado-9,before,B,0,11,12,12,12,1,1,1,1,8,57072,47104,9968,1593,246,58665,14.38,39,39,,,,
+BugsInPy,tornado-9,interim,A,0,11,12,12,12,1,1,1,1,7,42182,35328,6854,946,172,43128,15.246,39,39,,,,
+BugsInPy,tornado-9,interim,B,0,11,12,12,12,1,1,1,1,5,27637,21760,5877,626,90,28263,8.313,39,39,,,,
+BugsInPy,tornado-9,Pomelo,A,0,11,12,12,12,1,1,1,1,5,27477,22144,5333,619,82,28096,7.276,39,39,,,,
+BugsInPy,tornado-9,Pomelo,B,0,11,12,12,12,1,1,1,1,6,37292,30848,6444,955,48,38247,11.86,39,39,,,,
+BugsInPy,tornado-9,DSH,A,0,11,12,12,12,1,1,1,1,9,56692,51968,4724,895,123,57587,11.592,39,39,,,,
+BugsInPy,tornado-9,DSH,B,0,11,12,12,12,1,1,1,1,7,37631,35072,2559,911,164,38542,9.268,39,39,,,,
+BugsInPy,fastapi-8,before,A,0,4,5,5,5,1,1,1,1,6,45537,34048,11489,1454,762,46991,13.469,31,31,,,,
+BugsInPy,fastapi-8,before,B,0,4,5,5,5,1,1,1,1,11,141099,120064,21035,4040,2464,145139,35.894,31,31,,,,
+BugsInPy,fastapi-8,interim,A,0,4,5,5,5,1,1,1,1,7,60428,49280,11148,1360,433,61788,14.491,31,31,,,,
+BugsInPy,fastapi-8,interim,B,0,4,5,5,5,1,1,1,1,8,86507,72064,14443,1596,760,88103,16.183,31,31,,,,
+BugsInPy,fastapi-8,Pomelo,A,0,4,5,5,5,1,1,1,1,6,55305,43648,11657,1200,447,56505,13.517,31,31,,,,
+BugsInPy,fastapi-8,Pomelo,B,0,4,5,5,5,1,1,1,1,10,112626,98816,13810,1680,483,114306,20.585,31,31,,,,
+BugsInPy,fastapi-8,DSH,A,0,4,5,5,5,1,1,1,1,10,101572,89344,12228,3025,1655,104597,26.329,31,31,,,,
+BugsInPy,fastapi-8,DSH,B,0,4,5,5,5,1,1,1,1,9,123049,105984,17065,4939,3713,127988,38.264,31,31,,,,
+BugsInPy,fastapi-9,before,A,0,0,1,1,1,1,1,1,1,12,145722,126720,19002,3050,1706,148772,32.443,74,74,,,608,608
+BugsInPy,fastapi-9,before,B,0,0,1,1,1,1,1,0,1,14,164292,145920,18372,5012,2582,169304,45.432,72,74,,,608,608
+BugsInPy,fastapi-9,interim,A,0,0,1,1,1,1,1,1,1,14,218850,196480,22370,4484,2084,223334,41.442,74,74,,,608,608
+BugsInPy,fastapi-9,interim,B,0,0,1,1,1,1,1,0,1,14,209301,187136,22165,6598,3647,215899,47.388,72,74,,,608,608
+BugsInPy,fastapi-9,Pomelo,A,0,0,1,1,1,1,1,0,1,17,196671,182400,14271,3600,1268,200271,35.177,72,74,,,608,608
+BugsInPy,fastapi-9,Pomelo,B,0,0,1,1,1,1,1,0,1,10,101489,89216,12273,2906,1483,104395,27.8,72,74,,,608,608
+BugsInPy,fastapi-9,DSH,A,0,0,1,1,1,1,1,0,1,21,388026,358400,29626,26606,23383,414632,169.082,72,74,,,608,608
+BugsInPy,fastapi-9,DSH,B,0,0,1,1,1,1,1,0,1,22,330262,308224,22038,19001,16216,349263,125.856,72,74,,,608,608
+BugsInPy,fastapi-16,before,A,0,5,6,6,6,1,1,1,1,13,106953,93952,13001,3598,1589,110551,32.332,6,6,,,,
+BugsInPy,fastapi-16,before,B,0,5,6,6,6,1,1,1,1,5,33382,24064,9318,1679,1151,35061,15.556,6,6,,,,
+BugsInPy,fastapi-16,interim,A,0,5,6,6,6,1,1,1,1,6,38789,30848,7941,1109,382,39898,12.613,6,6,,,,
+BugsInPy,fastapi-16,interim,B,0,5,6,6,6,1,1,1,0,10,82452,70272,12180,4637,2973,87089,35.721,6,6,,,,
+BugsInPy,fastapi-16,Pomelo,A,0,5,6,6,6,1,1,1,1,6,36828,30336,6492,1172,582,38000,12.671,6,6,,,,
+BugsInPy,fastapi-16,Pomelo,B,0,5,6,6,6,1,1,1,1,7,46971,39168,7803,1007,289,47978,13.086,6,6,,,,
+BugsInPy,fastapi-16,DSH,A,0,5,6,6,6,1,1,1,1,13,112080,101632,10448,5112,3231,117192,44.349,6,6,,,,
+BugsInPy,fastapi-16,DSH,B,0,5,6,6,6,1,1,1,1,9,60989,56064,4925,1999,978,62988,19.86,6,6,,,,
+QuixBugs,FIND_FIRST_IN_SORTED,before,A,0,4,8,8,8,1,1,1,1,7,43859,35584,8275,1215,366,45074,15.238,,,,,,
+QuixBugs,FIND_FIRST_IN_SORTED,before,B,0,4,8,8,8,1,1,1,1,6,36992,29184,7808,1069,304,38061,11.555,,,,,,
+QuixBugs,FIND_FIRST_IN_SORTED,interim,A,0,4,8,8,8,1,1,1,1,7,49143,40704,8439,1541,701,50684,14.029,,,,,,
+QuixBugs,FIND_FIRST_IN_SORTED,interim,B,0,4,8,8,8,1,1,1,1,5,32607,25088,7519,967,235,33574,8.549,,,,,,
+QuixBugs,FIND_FIRST_IN_SORTED,Pomelo,A,0,4,8,8,8,1,1,1,1,6,40218,32896,7322,1126,397,41344,11.904,,,,,,
+QuixBugs,FIND_FIRST_IN_SORTED,Pomelo,B,0,4,8,8,8,1,1,1,1,5,34130,26368,7762,1049,253,35179,9.893,,,,,,
+QuixBugs,FIND_FIRST_IN_SORTED,DSH,A,0,4,8,8,8,1,1,1,1,9,56794,52224,4570,1485,598,58279,13.802,,,,,,
+QuixBugs,FIND_FIRST_IN_SORTED,DSH,B,0,4,8,8,8,1,1,1,1,6,33402,29952,3450,1008,254,34410,12.628,,,,,,
+QuixBugs,QUICKSORT,before,A,0,12,14,14,14,1,1,1,1,9,62384,51968,10416,1597,702,63981,18.148,,,,,,
+QuixBugs,QUICKSORT,before,B,0,12,14,14,14,1,1,1,1,6,44769,35072,9697,996,295,45765,10.198,,,,,,
+QuixBugs,QUICKSORT,interim,A,0,12,14,14,14,1,1,1,1,6,42265,34048,8217,1039,342,43304,12.079,,,,,,
+QuixBugs,QUICKSORT,interim,B,0,12,14,14,14,1,1,1,1,6,44421,35328,9093,1055,312,45476,9.719,,,,,,
+QuixBugs,QUICKSORT,Pomelo,A,0,12,14,14,14,1,1,1,1,7,55359,46336,9023,1187,302,56546,13.068,,,,,,
+QuixBugs,QUICKSORT,Pomelo,B,0,12,14,14,14,1,1,1,1,8,60156,52352,7804,1037,388,61193,12.404,,,,,,
+QuixBugs,QUICKSORT,DSH,A,0,12,14,14,14,1,1,1,1,7,45066,40192,4874,928,323,45994,10.568,,,,,,
+QuixBugs,QUICKSORT,DSH,B,0,12,14,14,14,1,1,1,1,9,63818,57600,6218,1380,471,65198,17.008,,,,,,
+QuixBugs,LEVENSHTEIN,before,A,0,1,7,7,7,1,1,1,1,6,39014,30720,8294,824,216,39838,10.25,,,,,,
+QuixBugs,LEVENSHTEIN,before,B,0,1,7,7,7,1,1,1,1,6,35521,28160,7361,678,97,36199,10.338,,,,,,
+QuixBugs,LEVENSHTEIN,interim,A,0,1,7,7,7,1,1,1,1,6,36277,29312,6965,727,223,37004,9.26,,,,,,
+QuixBugs,LEVENSHTEIN,interim,B,0,1,7,7,7,1,1,1,1,9,59477,51840,7637,1092,258,60569,13.272,,,,,,
+QuixBugs,LEVENSHTEIN,Pomelo,A,0,1,7,7,7,1,1,1,1,5,31679,25216,6463,600,160,32279,9.108,,,,,,
+QuixBugs,LEVENSHTEIN,Pomelo,B,0,1,7,7,7,1,1,1,1,13,107237,98432,8805,3333,1086,110570,28.374,,,,,,
+QuixBugs,LEVENSHTEIN,DSH,A,0,1,7,7,7,1,1,1,1,6,33575,29952,3623,909,308,34484,13.797,,,,,,
+QuixBugs,LEVENSHTEIN,DSH,B,0,1,7,7,7,1,1,1,1,6,32744,29440,3304,616,49,33360,7.778,,,,,,
+SWE-bench Verified,pallets__flask-5014,before,A,0,59,60,60,60,1,1,1,1,6,48817,38656,10161,844,199,49661,10.383,,,,,,
+SWE-bench Verified,pallets__flask-5014,before,B,0,59,60,60,60,1,1,1,1,5,30421,22784,7637,835,157,31256,9.101,,,,,,
+SWE-bench Verified,pallets__flask-5014,interim,A,0,59,60,60,60,1,1,1,1,9,84115,69760,14355,1963,833,86078,19.795,,,,,,
+SWE-bench Verified,pallets__flask-5014,interim,B,0,59,60,60,60,1,1,1,1,6,44111,35584,8527,577,65,44688,6.673,,,,,,
+SWE-bench Verified,pallets__flask-5014,Pomelo,A,0,59,60,60,60,1,1,1,1,5,33451,25856,7595,605,146,34056,8.301,,,,,,
+SWE-bench Verified,pallets__flask-5014,Pomelo,B,0,59,60,60,60,1,1,1,1,7,44092,36992,7100,738,109,44830,9.819,,,,,,
+SWE-bench Verified,pallets__flask-5014,DSH,A,0,59,60,60,60,1,1,1,1,8,49378,45312,4066,850,223,50228,10.691,,,,,,
+SWE-bench Verified,pallets__flask-5014,DSH,B,0,59,60,60,60,1,1,1,1,8,48610,45056,3554,816,206,49426,10.376,,,,,,
+SWE-bench Verified,pytest-dev__pytest-10051,before,A,0,15,16,16,16,1,1,1,1,7,66801,53504,13297,3205,2342,70006,26.709,,,,,,
+SWE-bench Verified,pytest-dev__pytest-10051,before,B,0,15,16,16,16,1,1,1,1,13,180412,161536,18876,3710,1827,184122,32.65,,,,,,
+SWE-bench Verified,pytest-dev__pytest-10051,interim,A,0,15,16,16,16,1,1,1,1,8,76014,63744,12270,2554,1548,78568,24.64,,,,,,
+SWE-bench Verified,pytest-dev__pytest-10051,interim,B,0,15,16,16,16,1,1,1,1,7,73767,60672,13095,2726,1988,76493,19.87,,,,,,
+SWE-bench Verified,pytest-dev__pytest-10051,Pomelo,A,0,15,16,16,16,1,1,1,1,8,89758,78336,11422,3092,1874,92850,27.388,,,,,,
+SWE-bench Verified,pytest-dev__pytest-10051,Pomelo,B,0,15,16,16,16,1,1,1,1,7,67647,57984,9663,3981,3217,71628,29.692,,,,,,
+SWE-bench Verified,pytest-dev__pytest-10051,DSH,A,0,15,16,16,16,1,1,1,1,13,117920,109056,8864,5487,4246,123407,51.031,,,,,,
+SWE-bench Verified,pytest-dev__pytest-10051,DSH,B,0,15,16,16,16,1,1,1,1,8,105989,92672,13317,4372,3482,110361,33.213,,,,,,
+SWE-bench Verified,django__django-14122,before,A,0,26,27,27,27,1,1,1,1,25,762802,712192,50610,11769,7519,774571,91.354,,,,,,
+SWE-bench Verified,django__django-14122,before,B,0,26,27,27,27,1,1,1,1,20,423083,388864,34219,8219,5512,431302,76.364,,,,,,
+SWE-bench Verified,django__django-14122,interim,A,0,26,27,27,27,1,1,1,1,11,167204,142464,24740,6474,4689,173678,51.951,,,,,,
+SWE-bench Verified,django__django-14122,interim,B,0,26,27,27,27,1,1,1,1,17,368068,334592,33476,12350,9138,380418,77.396,,,,,,
+SWE-bench Verified,django__django-14122,Pomelo,A,0,26,27,27,27,1,1,1,1,13,222627,201856,20771,4472,1929,227099,38.389,,,,,,
+SWE-bench Verified,django__django-14122,Pomelo,B,0,26,27,27,27,1,1,1,1,10,150110,132608,17502,5338,3456,155448,36.383,,,,,,
+SWE-bench Verified,django__django-14122,DSH,A,0,26,27,27,27,1,1,1,1,16,322507,295424,27083,18979,16387,341486,136.353,,,,,,
+SWE-bench Verified,django__django-14122,DSH,B,0,26,27,27,27,1,1,1,1,17,282188,259328,22860,13364,10942,295552,93.255,,,,,,
+SWE-bench Multilingual,gin-gonic__gin-3820,before,A,0,16,17,16,17,0,0,0,1,15,344008,309120,34888,12104,8545,356112,88.045,5,5,,,91,92
+SWE-bench Multilingual,gin-gonic__gin-3820,before,B,0,16,17,16,17,0,0,0,1,13,296350,260736,35614,11613,9092,307963,75.947,5,5,,,91,92
+SWE-bench Multilingual,gin-gonic__gin-3820,interim,A,0,16,17,16,17,0,0,0,1,8,131810,105856,25954,8052,6471,139862,49.721,5,5,,,91,92
+SWE-bench Multilingual,gin-gonic__gin-3820,interim,B,0,16,17,16,17,0,0,0,1,17,601813,548736,53077,20019,14955,621832,117.019,5,5,,,91,92
+SWE-bench Multilingual,gin-gonic__gin-3820,Pomelo,A,0,16,17,16,17,0,0,0,1,14,209450,194432,15018,6078,3902,215528,56.265,5,5,,,91,92
+SWE-bench Multilingual,gin-gonic__gin-3820,Pomelo,B,0,16,17,16,17,0,0,0,1,8,101590,87040,14550,4071,2836,105661,33.967,5,5,,,91,92
+SWE-bench Multilingual,gin-gonic__gin-3820,DSH,A,0,16,17,16,17,0,0,0,1,21,442820,410880,31940,14114,6950,456934,96.597,4,5,,,91,92
+SWE-bench Multilingual,gin-gonic__gin-3820,DSH,B,0,16,17,16,17,0,0,0,1,7,82328,69120,13208,4952,3860,87280,37.287,5,5,,,91,92
+BugsJS,express-5,before,A,0,16,17,17,17,1,1,1,1,13,154901,136576,18325,6892,4228,161793,46.832,,,811,811,811,811
+BugsJS,express-5,before,B,0,16,17,17,17,1,1,1,1,8,62872,51840,11032,2732,1448,65604,21.033,,,811,811,811,811
+BugsJS,express-5,interim,A,0,16,17,17,17,1,1,1,1,9,56360,48512,7848,1703,553,58063,18.134,,,811,811,811,811
+BugsJS,express-5,interim,B,0,16,17,17,17,1,1,1,1,5,37711,28416,9295,1333,541,39044,13.833,,,810,811,811,811
+BugsJS,express-5,Pomelo,A,0,16,17,17,17,1,1,0,1,7,51960,44160,7800,1695,759,53655,16.268,,,811,811,810,811
+BugsJS,express-5,Pomelo,B,0,16,17,17,17,1,1,1,1,5,42957,32512,10445,849,254,43806,13.399,,,811,811,811,811
+BugsJS,express-5,DSH,A,0,16,17,17,17,1,1,1,1,6,43375,37504,5871,1435,618,44810,16.384,,,811,811,811,811
+BugsJS,express-5,DSH,B,0,16,17,17,17,1,1,1,1,6,44366,38784,5582,1434,911,45800,14.713,,,811,811,811,811
+BugsJS,express-10,before,A,0,31,32,32,32,1,1,1,1,11,169194,144768,24426,4775,2035,173969,34.727,,,834,835,835,835
+BugsJS,express-10,before,B,0,31,32,32,32,1,1,1,1,10,168380,142976,25404,5002,3222,173382,33.357,,,831,835,835,835
+BugsJS,express-10,interim,A,0,31,32,32,32,1,1,1,1,19,312990,285440,27550,6117,3141,319107,56.227,,,835,835,835,835
+BugsJS,express-10,interim,B,0,31,32,32,32,1,1,1,1,15,259774,232832,26942,7394,3765,267168,48.839,,,835,835,835,835
+BugsJS,express-10,Pomelo,A,0,31,32,32,32,1,1,1,1,13,235606,215808,19798,6061,3380,241667,50.247,,,834,835,835,835
+BugsJS,express-10,Pomelo,B,0,31,32,32,32,1,1,1,1,11,135534,123776,11758,5240,2725,140774,38.459,,,831,835,835,835
+BugsJS,express-10,DSH,A,0,31,32,32,32,1,1,1,1,9,108341,92416,15925,5813,3772,114154,44.612,,,833,835,835,835
+BugsJS,express-10,DSH,B,0,31,32,32,32,1,1,1,1,9,131190,111616,19574,4743,2495,135933,32.408,,,835,835,835,835
+BugsJS,express-26,before,A,0,27,28,28,28,1,1,1,1,10,140770,119552,21218,4966,3614,145736,38.781,,,709,709,709,709
+BugsJS,express-26,before,B,0,27,28,28,28,1,1,1,1,18,376649,344576,32073,11434,8707,388083,72.171,,,709,709,709,709
+BugsJS,express-26,interim,A,0,27,28,28,28,1,1,1,0,16,256663,231552,25111,9493,7406,266156,74.125,,,709,709,709,709
+BugsJS,express-26,interim,B,0,27,28,28,28,1,1,1,1,13,318068,276864,41204,16440,12586,334508,94.115,,,709,709,709,709
+BugsJS,express-26,Pomelo,A,0,27,28,28,28,1,1,1,1,15,213055,196864,16191,6237,3786,219292,46.397,,,709,709,709,709
+BugsJS,express-26,Pomelo,B,0,27,28,28,28,1,1,1,1,10,120593,107136,13457,3818,2008,124411,31.719,,,709,709,709,709
+BugsJS,express-26,DSH,A,0,27,28,28,28,1,1,1,1,14,253991,231808,22183,19540,16599,273531,138.959,,,709,709,709,709
+BugsJS,express-26,DSH,B,0,27,28,28,28,1,1,1,1,12,205943,183680,22263,12803,10369,218746,79.747,,,709,709,709,709
+SWE-bench Lite,pallets__flask-4992,before,A,1,18,19,19,19,1,1,1,1,10,122792,112640,10152,8243,6101,131035,55.523,,,,,,
+SWE-bench Lite,pallets__flask-4992,before,B,1,18,19,18,19,0,0,0,1,6,45181,38016,7165,4337,2589,49518,26.398,,,,,,
+SWE-bench Lite,pallets__flask-4992,interim,A,1,18,19,18,19,0,0,0,1,6,45752,36992,8760,1752,687,47504,13.704,,,,,,
+SWE-bench Lite,pallets__flask-4992,interim,B,1,18,19,18,19,0,0,0,1,7,44938,38144,6794,979,102,45917,10.322,,,,,,
+SWE-bench Lite,pallets__flask-4992,Pomelo,A,1,18,19,19,19,1,1,1,1,7,49640,41344,8296,1347,431,50987,11.936,,,,,,
+SWE-bench Lite,pallets__flask-4992,Pomelo,B,1,18,19,18,19,0,0,0,1,7,58228,49152,9076,2372,1273,60600,17.28,,,,,,
+SWE-bench Lite,pallets__flask-4992,DSH,A,1,18,19,18,19,0,0,0,1,6,35373,30592,4781,3141,2293,38514,21.951,,,,,,
+SWE-bench Lite,pallets__flask-4992,DSH,B,1,18,19,19,19,1,1,1,1,7,46882,42112,4770,3898,3108,50780,27.126,,,,,,
+SWE-bench Lite,django__django-12908,before,A,1,26,27,27,27,1,1,1,1,13,233200,211968,21232,3749,1528,236949,31.624,,,,,,
+SWE-bench Lite,django__django-12908,before,B,1,26,27,27,27,1,1,1,1,7,75170,61312,13858,2334,950,77504,17.874,,,,,,
+SWE-bench Lite,django__django-12908,interim,A,1,26,27,27,27,1,1,1,1,13,247039,220928,26111,5386,3073,252425,40.775,,,,,,
+SWE-bench Lite,django__django-12908,interim,B,1,26,27,27,27,1,1,1,1,13,216644,197504,19140,4671,2076,221315,35.247,,,,,,
+SWE-bench Lite,django__django-12908,Pomelo,A,1,26,27,27,27,1,1,1,1,8,76214,64896,11318,2433,807,78647,17.636,,,,,,
+SWE-bench Lite,django__django-12908,Pomelo,B,1,26,27,27,27,1,1,1,1,17,218999,203904,15095,3670,1277,222669,36.231,,,,,,
+SWE-bench Lite,django__django-12908,DSH,A,1,26,27,27,27,1,1,1,1,15,264303,242432,21871,4860,2308,269163,41.736,,,,,,
+SWE-bench Lite,django__django-12908,DSH,B,1,26,27,27,27,1,1,1,1,7,58564,49664,8900,1562,497,60126,15.809,,,,,,
+SWE-bench Lite,pytest-dev__pytest-11143,before,A,1,114,115,115,115,1,1,1,1,7,65091,55296,9795,1934,951,67025,19.89,,,,,116,116
+SWE-bench Lite,pytest-dev__pytest-11143,before,B,1,114,115,115,115,1,1,1,1,12,112643,102912,9731,2576,1002,115219,27.889,,,,,116,116
+SWE-bench Lite,pytest-dev__pytest-11143,interim,A,1,114,115,115,115,1,1,1,1,8,71073,61696,9377,2366,1185,73439,23.114,,,,,116,116
+SWE-bench Lite,pytest-dev__pytest-11143,interim,B,1,114,115,115,115,1,1,1,1,11,146751,133888,12863,6640,4124,153391,56.579,,,,,116,116
+SWE-bench Lite,pytest-dev__pytest-11143,Pomelo,A,1,114,115,115,115,1,1,1,1,8,64533,55680,8853,1207,400,65740,15.148,,,,,116,116
+SWE-bench Lite,pytest-dev__pytest-11143,Pomelo,B,1,114,115,115,115,1,1,1,1,9,108473,95488,12985,3003,1392,111476,27.605,,,,,116,116
+SWE-bench Lite,pytest-dev__pytest-11143,DSH,A,1,114,115,115,115,1,1,1,1,10,118197,107648,10549,2934,1418,121131,28.526,,,,,116,116
+SWE-bench Lite,pytest-dev__pytest-11143,DSH,B,1,114,115,115,115,1,1,1,1,9,93075,87936,5139,1960,748,95035,22.69,,,,,116,116
+Backend,backend-01,before,A,0,26,30,30,30,1,1,1,1,12,227288,197632,29656,6119,4050,233407,45.309,,,,,,
+Backend,backend-01,before,B,0,26,30,30,30,1,1,1,1,12,195479,169728,25751,4930,2911,200409,44.039,,,,,,
+Backend,backend-01,interim,A,0,26,30,30,30,1,1,1,1,10,163482,138496,24986,5202,3002,168684,39.709,,,,,,
+Backend,backend-01,interim,B,0,26,30,30,30,1,1,1,1,7,112275,89088,23187,4947,3132,117222,30.41,,,,,,
+Backend,backend-01,Pomelo,A,0,26,30,30,30,1,1,1,1,10,181036,158336,22700,7529,4692,188565,51.58,,,,,,
+Backend,backend-01,Pomelo,B,0,26,30,30,30,1,1,1,1,9,134907,114048,20859,3770,1464,138677,29.066,,,,,,
+Backend,backend-01,DSH,A,0,26,30,30,30,1,1,1,1,8,91360,74752,16608,6143,4458,97503,42.629,,,,,,
+Backend,backend-01,DSH,B,0,26,30,30,30,1,1,1,1,8,113746,95488,18258,5227,3263,118973,36.27,,,,,,
+Backend,backend-02,before,A,0,7,16,16,17,1,0,1,1,14,239938,212736,27202,7211,4303,247149,57.394,,,,,,
+Backend,backend-02,before,B,0,7,16,16,17,1,0,1,0,14,208758,180736,28022,6167,4020,214925,55.772,,,,,,
+Backend,backend-02,interim,A,0,7,16,16,17,1,0,1,1,10,175940,147200,28740,9075,6695,185015,57.799,,,,,,
+Backend,backend-02,interim,B,0,7,16,16,17,1,0,1,1,10,198438,167552,30886,7724,4302,206162,46.371,,,,,,
+Backend,backend-02,Pomelo,A,0,7,16,16,17,1,0,1,1,13,220539,197632,22907,5785,3549,226324,44.616,,,,,,
+Backend,backend-02,Pomelo,B,0,7,16,16,17,1,0,1,1,10,192021,168448,23573,11564,8844,203585,75.784,,,,,,
+Backend,backend-02,DSH,A,0,7,16,16,17,1,0,1,1,9,226318,189952,36366,6829,4987,233147,46.272,,,,,,
+Backend,backend-02,DSH,B,0,7,16,16,17,1,0,1,1,9,201574,164096,37478,6409,5156,207983,49.438,,,,,,
+Backend,backend-03,before,A,0,6,10,10,10,1,1,1,1,21,886963,818176,68787,9947,3885,896910,122.851,,,,,,
+Backend,backend-03,before,B,0,6,10,10,10,1,1,1,1,19,650876,592384,58492,8639,3763,659515,75.15,,,,,,
+Backend,backend-03,interim,A,0,6,10,10,10,1,1,1,1,17,508681,458624,50057,6448,3168,515129,68.088,,,,,,
+Backend,backend-03,interim,B,0,6,10,10,10,1,1,1,1,16,481803,431104,50699,7844,3984,489647,84.86,,,,,,
+Backend,backend-03,Pomelo,A,0,6,10,10,10,1,1,1,1,14,391803,350336,41467,4798,1507,396601,67.773,,,,,,
+Backend,backend-03,Pomelo,B,0,6,10,10,10,1,1,1,1,16,379873,340992,38881,5436,2962,385309,80.05,,,,,,
+Backend,backend-03,DSH,A,0,6,10,10,10,1,1,1,1,12,379194,322048,57146,6921,4992,386115,102.89,,,,,,
+Backend,backend-03,DSH,B,0,6,10,10,10,1,1,1,1,16,695744,626176,69568,10364,8192,706108,114.604,,,,,,
+Backend,backend-04,before,A,0,1,8,8,8,1,1,1,1,10,142834,116736,26098,6211,2303,149045,45.494,,,,,,
+Backend,backend-04,before,B,0,1,8,8,8,1,1,1,1,17,286107,258816,27291,9244,4073,295351,71.438,,,,,,
+Backend,backend-04,interim,A,0,1,8,8,8,1,1,1,1,9,116099,94464,21635,8172,3012,124271,46.872,,,,,,
+Backend,backend-04,interim,B,0,1,8,8,8,1,1,1,1,12,181693,156416,25277,11102,5996,192795,64.752,,,,,,
+Backend,backend-04,Pomelo,A,0,1,8,8,8,1,1,1,1,9,121134,104960,16174,9091,5895,130225,59.676,,,,,,
+Backend,backend-04,Pomelo,B,0,1,8,8,8,1,1,1,1,9,103064,88448,14616,4836,1852,107900,31.993,,,,,,
+Backend,backend-04,DSH,A,0,1,8,8,8,1,1,1,1,10,115371,99840,15531,6460,3142,121831,44.214,,,,,,
+Backend,backend-04,DSH,B,0,1,8,8,8,1,1,1,1,11,139731,122880,16851,14554,11207,154285,108.795,,,,,,
+Backend,backend-05,before,A,0,,12,12,12,1,1,1,1,9,132058,106240,25818,6361,3443,138419,39.468,,,,,,
+Backend,backend-05,before,B,0,,12,12,12,1,1,1,1,12,194366,165888,28478,6711,4388,201077,49.426,,,,,,
+Backend,backend-05,interim,A,0,,12,11,12,0,0,0,1,9,119379,99968,19411,5003,2614,124382,37.369,,,,,,
+Backend,backend-05,interim,B,0,,12,12,12,1,1,1,1,18,419413,383232,36181,10843,6330,430256,79.415,,,,,,
+Backend,backend-05,Pomelo,A,0,,12,12,12,1,1,1,1,8,132082,114304,17778,5144,2615,137226,40.905,,,,,,
+Backend,backend-05,Pomelo,B,0,,12,12,12,1,1,1,1,6,70355,57088,13267,4932,2894,75287,34.301,,,,,,
+Backend,backend-05,DSH,A,0,,12,12,12,1,1,1,1,13,215152,195328,19824,10379,7857,225531,72.429,,,,,,
+Backend,backend-05,DSH,B,0,,12,12,12,1,1,1,1,8,113811,96128,17683,7520,5468,121331,53.475,,,,,,
+Backend,backend-06,before,A,1,6,11,11,11,1,1,1,1,8,83245,70656,12589,4980,2172,88225,33.893,,,,,,
+Backend,backend-06,before,B,1,6,11,11,11,1,1,1,1,8,85440,71680,13760,4598,1329,90038,29.606,,,,,,
+Backend,backend-06,interim,A,1,6,11,11,11,1,1,1,1,6,60295,47488,12807,5195,2381,65490,30.724,,,,,,
+Backend,backend-06,interim,B,1,6,11,11,11,1,1,1,1,9,113196,97792,15404,7615,4018,120811,43.623,,,,,,
+Backend,backend-06,Pomelo,A,1,6,11,11,11,1,1,1,1,8,82338,69248,13090,5456,2396,87794,34.791,,,,,,
+Backend,backend-06,Pomelo,B,1,6,11,11,11,1,1,1,1,9,104215,90624,13591,6517,3312,110732,42.127,,,,,,
+Backend,backend-06,DSH,A,1,6,11,11,11,1,1,1,1,7,75989,58240,17749,6704,3584,82693,39.785,,,,,,
+Backend,backend-06,DSH,B,1,6,11,11,11,1,1,1,1,8,68980,58496,10484,5371,2672,74351,34.082,,,,,,
+</script><script>
+"use strict";
+const {names,order,cases}=JSON.parse(document.getElementById('labels').textContent);
+const csv=document.getElementById('data').textContent.trim();
+const [header,...lines]=csv.split(/\r?\n/);
+const columns=header.split(',');
+const grouped=new Map();
+for(const line of lines){
+  const fields=line.split(',');
+  const r=Object.fromEntries(columns.map((key,i)=>[key,i<4||fields[i]===''?fields[i]:Number(fields[i])]));
+  if(!grouped.has(r.task)){
+    const [title,note]=cases[r.task];
+    grouped.set(r.task,{key:r.task,title,note,group:r.suite==='Backend'?'本地后端':r.suite,
+      local:r.suite==='Backend',fresh:r.added_after_freeze===1,base:[r.base_passed,r.reference_passed],runs:[]});
+  }
+  const ratio=kind=>r[kind+'_checks']?r[kind+'_passed']+'/'+r[kind+'_checks']:'';
+  grouped.get(r.task).runs.push({...r,extra:ratio('extra'),full_first:ratio('first'),full_graded:ratio('graded')});
+}
+const tasks=[...grouped.values()];
+const download=document.getElementById('download');
+download.href=URL.createObjectURL(new Blob([csv+'\n'],{type:'text/csv;charset=utf-8'}));
+
+const $=id=>document.getElementById(id);
+const val=id=>$(id).value;
+const fmt=n=>n.toLocaleString("en-US");
+function escapeText(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function delta(x,y){
+ const d=y===0?0:100*(x/y-1);
+ return `<b class="delta ${x>y?'bad':x<y?'good':''}">${d>0?'+':''}${d.toFixed(1)}%</b>`
+}
+const pick=(t,n)=>t.runs.filter(x=>x.cohort===n&&val('round').includes(x.round));
+const sum=(rows,k)=>rows.reduce((s,r)=>s+r[k],0);
+const total=(ts,n)=>ts.flatMap(t=>pick(t,n));
+const count=(rows,k)=>sum(rows,k)+'/'+rows.length;
+const actual=r=>r.passed+'/'+r.checks;
+function pctPts(a,b){return a===b?'持平':(a>b?'多 ':'少 ')+Math.abs(a-b)+' 次'}
+function info(label,value,other,note){
+ return `<div class="metric"><span>${label}</span><strong>${value}</strong><small>对照 ${other}　${note}</small></div>`
+}
+function summary(ts){
+ const n=val('peer'),a=total(ts,'Pomelo'),b=total(ts,n);
+ const cards=['matched','strict'].map((k,i)=>info(i?'候选扩展达标':'候选达标',count(a,k),count(b,k),pctPts(sum(a,k),sum(b,k))));
+ for(const [k,title] of [['total','候选总 token'],['requests','候选请求']]){
+  const x=sum(a,k),y=sum(b,k);cards.push(info(title,fmt(x),fmt(y),delta(x,y)))
+ }
+ $('summary').innerHTML=cards.join('');
+ const joint=a.map((x,i)=>[x,b[i]]).filter(([x,y])=>x.matched&&y.matched);
+ const less=joint.filter(([x,y])=>x.total<y.total).length;
+ const more=joint.filter(([x,y])=>x.total>y.total).length;
+ const nuance=scope==='new'?'只看冻结后新增的四题，结果容易受单轮波动影响。':scope==='local'?'参考版本本身有一项历史失败。相同失败已保留，未按全绿计算。':scope==='public'?'标准题与补充探针分开计分，保留首次端口控制复测的超时。':'新增 4 题可单独查看，检验用量变化能否延续到新任务。';
+ $('insight').textContent=`与 ${names[n]} 共同达标的 ${joint.length} 对中，候选总 token 有 ${less} 对更低、${more} 对更高。${nuance}`;
+ $('sub').textContent=`${ts.length} 道题 · 每组 ${a.length} 次 · 四组合计 ${4*a.length} 次`;
+ $('cohorts').tBodies[0].innerHTML=order.map(id=>{
+  const r=total(ts,id);return `<tr class="${id==='Pomelo'?'emphasis':''}"><td>${names[id]}</td>${['matched','all_green','strict','agent_exit_ok'].map(k=>'<td>'+count(r,k)+'</td>').join('')}${['requests','total','uncached','output'].map(k=>'<td>'+fmt(sum(r,k))+'</td>').join('')}</tr>`
+ }).join('');
+}
+function badge(a){
+ const [matched,strict,green]=['matched','strict','all_green'].map(k=>sum(a,k)===a.length);
+ const [kind,word]=!matched?['warn','主检查未达标']:!strict?['warn','扩展未达标']:!green?['dim','与参考同错']:['','全部达标'];
+ return `<span class="tag ${kind}">${word}</span>`
+}
+function expanded(t){
+ const first=t.base[0]+' 项';
+ const explanation=`${t.base[0]===''?'缺陷版编译失败':'缺陷版通过 '+first}，参考版通过 ${t.base[1]} 项。${escapeText(t.note)}`;
+ const rows=['Pomelo',val('peer'),...order.filter(n=>n!=='Pomelo'&&n!==val('peer'))].flatMap(n=>pick(t,n));
+ const lines=rows.map(r=>`<tr><td>${names[r.cohort]} · ${r.round}</td><td>${actual(r)}</td><td>${r.matched?'是':'否'}</td><td>${r.extra||'—'}</td><td>${r.full_first||'—'}</td><td>${r.full_graded||'—'}</td><td>${r.strict?'是':'否'}</td><td>${r.agent_exit_ok?'正常':'异常'}</td><td>${r.requests}</td><td>${fmt(r.total)}</td><td>${fmt(r.uncached)}</td><td>${fmt(r.output)}</td></tr>`).join('');
+ return `<div class="detail"><p>${explanation}</p><div class="tablebox" tabindex="0"><table aria-label="${escapeText(t.title)} 逐轮对照"><thead><tr><th>版本与轮次</th><th>主检查</th><th>达标</th><th>追加检查</th><th>原始全套</th><th>额外核对</th><th>扩展达标</th><th>CLI</th><th>请求</th><th>总 token</th><th>未缓存</th><th>输出</th></tr></thead><tbody>${lines}</tbody></table></div></div>`
+}
+let scope='all';
+function show(){
+ const all=tasks.filter(t=>scope==='all'||scope==='local'&&t.local||scope==='public'&&!t.local||scope==='new'&&t.fresh);
+ const n=val('peer'),k=val('unit'),f=val('filter'),sort=val('sort');
+ summary(all);
+ const rows=all.map(t=>{
+  const a=pick(t,'Pomelo'),b=pick(t,n),x=sum(a,k),y=sum(b,k);
+  return {t,a,b,x,y,d:x-y}
+ }).filter(({a,b,x,y})=>{
+  if(f==='issues')return a.some(r=>!r.strict||!r.all_green||!r.agent_exit_ok);
+  if(f==='miss')return a.some(r=>!r.matched);
+  if(f==='more')return x>y;
+  if(f==='both')return a.concat(b).every(r=>r.matched);
+  return true
+ });
+ if(sort!=='default')rows.sort((u,v)=>sort==='savings'?u.d-v.d:sort==='loss'?v.d-u.d:v.x-u.x);
+ $('alt').textContent=names[n];
+ const title=$('unit').selectedOptions[0].textContent;
+ $('unitTitle').textContent=title;
+ $('visible').textContent=`显示 ${rows.length} / ${all.length} 道题 · ${title} · 展开查看四组逐轮结果`;
+ const open=new Set(Array.from(document.querySelectorAll('#tasks details[open]')).map(e=>e.dataset.key));
+ const html=rows.map(({t,a,b,x,y})=>{
+  const max=Math.max(x,y,1);
+  const bar=(v,name)=>`<div aria-label="${name} ${title} ${v}"><i style="width:${100*v/max}%"></i>${fmt(v)}</div>`;
+  return `<details data-key="${t.key}" ${open.has(t.key)?'open':''}><summary class="row"><div>${escapeText(t.title)}<em>${escapeText(t.group)}${t.fresh?' · 新增':''}</em></div><div>${a.map(actual).join(' · ')}<em>${a.map(r=>r.round).join(' / ')} 轮</em></div><div>${badge(a)}</div><div class="bars">${bar(x,'Pomelo v0.20.0')}${bar(y,names[n])}</div><div>${delta(x,y)}</div></summary>${expanded(t)}</details>`
+ });
+ $('tasks').innerHTML=html.join('')||'<div class="empty">这个筛选范围内没有符合条件的题目。</div>';
+}
+for(const button of $('scope').querySelectorAll('button')){
+ button.addEventListener('click',()=>{
+  scope=button.dataset.k;
+  for(const b of $('scope').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b===button));
+  show()
+ })
+}
+for(const s of document.querySelectorAll('select'))s.addEventListener('change',show);
+show();
+
+
+</script></body></html>

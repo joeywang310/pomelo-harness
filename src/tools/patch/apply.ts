@@ -5,7 +5,7 @@ import { z } from "zod"
 import { authorize, tool } from "../shared"
 import type { Paths } from "../files/paths"
 import { load, maxSize, save, stale, version, type Info } from "../files/storage"
-import { parsePatch, updateText } from "./parse"
+import { parsePatch, updateText, type PatchTarget } from "./parse"
 
 interface Mutation {
   path: string
@@ -19,6 +19,7 @@ interface Mutation {
 /** 预检阶段没有写入。移动拆成先创建目标、后删除源，禁止静默覆盖已有目标。 */
 async function prepare(fs: Paths, seen: Map<string, string>, patch: string, signal: AbortSignal) {
   const mutations: Mutation[] = []
+  const targets: PatchTarget[] = []
   const used = new Set<string>()
   let size = 0
   async function inspect(path: string, create: boolean) {
@@ -44,21 +45,24 @@ async function prepare(fs: Paths, seen: Map<string, string>, patch: string, sign
   }
 
   for (const change of parsePatch(patch)) {
+    const previousCount=mutations.length
     const file = await inspect(change.path, change.kind === "add")
     if (change.kind === "delete") mutations.push(file)
     else if (change.kind === "add") mutations.push({ ...file, after: change.text })
     else {
-      const after = updateText(file.before!, change.hunks)
+      const after = updateText(file.before!, change.hunks, file.path)
       if (change.move) {
         const dest = await inspect(change.move, true)
         mutations.push({ ...dest, after, mode: file.previous!.mode }, file)
       } else if (file.before !== after) mutations.push({ ...file, after })
     }
+    if (mutations.length>previousCount) targets.push({kind:change.kind,path:change.path,
+      move:change.kind==="update" ? change.move : undefined})
   }
   for (const { after } of mutations) {
     if (after !== undefined && (after.includes("\0") || Buffer.byteLength(after) > maxSize)) throw Error("Invalid patch output")
   }
-  return mutations
+  return {changes:mutations,targets}
 }
 
 function preview(changes: Mutation[]) {
@@ -126,17 +130,21 @@ async function commit(fs: Paths, seen: Map<string, string>, changes: Mutation[],
 
 export function patchTool(fs: Paths, seen: Map<string, string>) {
   return tool(
-    "Apply a workspace patch. Lines: *** Begin Patch, *** Update File: path, optional *** Move to: path, @@ then exact lines prefixed by space/context, -/remove or +/add. Also *** Add File: path with + lines or *** Delete File: path. Each @@ block needs an edit. No trailing @@. Finish with *** End Patch. Each path once. Read before editing.",
+    "Apply a workspace patch. Lines: *** Begin Patch, *** Update File: path, optional *** Move to: path, @@ then exact lines prefixed by space/context, -/remove or +/add. Group non-overlapping @@ edits in source order under one path. Also *** Add File: path with + lines or *** Delete File: path. No trailing @@. Finish with *** End Patch. Read before editing.",
     z.strictObject({ patch: z.string().min(1).max(1_000_000) }),
-    async ({ patch }, signal) => {
-      const changes = await prepare(fs, seen, patch, signal)
-      if (!changes.length) return "No changes"
+    async ({ patch }, signal, _track, _read, context) => {
+      const {changes,targets} = await prepare(fs, seen, patch, signal)
+      if (!changes.length) {
+        context?.appliedPatch?.([])
+        return "No changes"
+      }
       if (!fs.policy.write) await authorize(fs.policy, {
         action: "write", target: changes.map(c => c.path).join(" · "), diff: preview(changes), batch: true
       }, signal)
       const confirm = fs.policy.journal?.(changes)
       await commit(fs, seen, changes, signal)
       confirm?.(seen)
+      context?.appliedPatch?.(targets)
       const summary = changes.map(c => (c.after === undefined ? "Deleted " : c.previous ? "Updated " : "Created ") + c.path)
       return summary.join("\n")
     })

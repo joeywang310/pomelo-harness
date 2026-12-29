@@ -20,6 +20,7 @@ export type { Policy, Request } from "./shared"
 export async function workspace(root: string, policy: Policy = {}, extensions?:Catalog) {
   const fs = await paths(root, policy)
   const tools = new ToolSet()
+  tools.outsideWorkspace=path=>fs.locate(path).outside
   searchTools(tools, fs)
   fileTools(tools, fs)
   await projectTools(tools, fs)

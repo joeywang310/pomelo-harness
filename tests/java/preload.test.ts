@@ -124,3 +124,15 @@ test("预读按文件、符号、构建和调用链分流，不执行提示里�
     expect(names("不要读取任何文件，解释 CalendarRules")).toEqual([])
   } finally {tools.dispose()}
 })
+
+test("源码副本的开发请求在交付前检查差异不触发预审，真正的审查仍读取差异",async()=>{
+  const tools=await workspace(app.root)
+  const options={tools,autoProject:true,model:async()=>({role:"assistant" as const,content:"ok"})}
+  try {
+    const names=(prompt:string)=>projectReads(prompt,"",options,0).map(c=>c.function.name)
+    expect(names("请在当前后端源码中实现需求。修改相关代码，禁止使用 Maven，不要提交。检查最终差异。")).toEqual(["repo_map"])
+    expect(names("请在 Java 工程里修复 CalendarRules。禁止使用 Maven，不要提交。检查最终差异。")).toEqual(["repo_map"])
+    expect(names("我改了代码，请检查本次变更。")).toContain("review_context")
+    expect(names("请审查本次改动并修复问题，最后检查最终差异。")).toContain("review_context")
+  } finally {tools.dispose()}
+})

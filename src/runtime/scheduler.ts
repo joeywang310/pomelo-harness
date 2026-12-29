@@ -1,7 +1,10 @@
+import { sourceRead, reuseNumbered } from "./output/numbered"
 import { lookupMiss, searchMiss } from "../tools/command/targets"
 import { buildConflict, failedTests, UnconfirmedBuild } from "../tools/command/verification"
+import { testRun, type TestRun } from "../tools/command/test-signals"
 import type { Coverage, SearchLine, VisibleReads } from "../tools/files/sections"
 import type { Observation } from "./evidence"
+import type { PatchTarget } from "../tools/patch/parse"
 import type { ProgressTracker } from "./progress"
 import type { CommandState, Lane, Tool, ToolCall } from "../providers/model"
 import type { Event } from "./session"
@@ -32,6 +35,10 @@ export interface Outcome {
   ok: boolean
   missingRunner?: boolean
   failedTests?: boolean
+  exitCode?: number
+  exitSignal?: NodeJS.Signals
+  testRun?: TestRun
+  appliedPatch?: PatchTarget[]
   refused?: boolean
   skipped?: boolean
   interrupted?: boolean
@@ -43,6 +50,7 @@ export interface Outcome {
 }
 
 export interface Registry extends Map<string, Tool> {
+  outsideWorkspace?: (path:string)=>boolean
   buildSnapshot?: (signal:AbortSignal)=>Promise<string>
   staleChecks?: (ids:string[],signal:AbortSignal)=>Promise<string[]>
   skillMentions?: (prompt:string) => string[]
@@ -78,6 +86,11 @@ function prepare(call: ToolCall, tools: Registry): Job {
       if (!parsed.success && parsed.error.issues.some(i=>i.path[0]==="ranges"))
         throw Error('Use ranges:[{"start":1,"end":20}] with positive inclusive line numbers, up to 12 blocks.')
     }
+    // 等待时间只影响返回进度的时机，不能延长命令超时或改变后台执行方式。
+    if ((name==="shell" || name==="process_output") && args && typeof args==="object" && "yield_ms" in args &&
+        typeof args.yield_ms==="number" && Number.isSafeInteger(args.yield_ms) && args.yield_ms>10000) {
+      args.yield_ms=10000
+    }
     if (name==="shell") {
       const parsed=tool.input.safeParse(args)
       if (!parsed.success) throw Error(parsed.error.message+(parsed.error.issues.some(i=>i.path[0]==="yield_ms")?" Use yield_ms from 0 to 10000.":""))
@@ -88,6 +101,20 @@ function prepare(call: ToolCall, tools: Registry): Job {
     // 参数损坏的请求也要生成一条结果，否则下一轮无法闭合模型的 tool_call_id。
     return { call, args: raw, error, lane: "exclusive" }
   }
+}
+
+// 工具名误当作命令时，在前置工作开始前返回纠错信息。混合脚本和普通引号内容保持原样。
+function misplacedGitTools(command:string,tools:Registry) {
+  const known=(part:string)=>{
+    const simple=part.trim()
+    return /^(?:git_status(?: --short)?|git_diff(?: --(?:stat|staged))*)(?: -- [\w./-]+)?$/.test(simple) &&
+      tools.has(simple.split(" ")[0])
+  }
+  if (command.split(/&&|;|\n/).every(known)) return true
+  const steps=command.trim().split(/\s*&&\s*/)
+  // 仅匹配一个简单命令后紧跟两个不同的工具名，避免吞掉包含同名文字的用户脚本。
+  return steps.length===3 && /^[\w./-]+(?: [\w./:=+-]+)*$/.test(steps[0]) &&
+    known(steps[1]) && known(steps[2]) && steps[1].split(" ")[0]!==steps[2].split(" ")[0]
 }
 
 /**
@@ -127,7 +154,10 @@ export async function schedule(calls: ToolCall[], tools: Registry, signal: Abort
     const name = canonical(call,tools)
     const requestedName = call.function.name!==name ? call.function.name : undefined
     let observation:Observation|undefined
-    const blocked = !signal.aborted && tracker?.before(name,args)
+    const commandText=name==="shell" ? (args as {command?:unknown})?.command : undefined
+    const mistaken=typeof commandText==="string" && misplacedGitTools(commandText,tools)
+    const blocked = !signal.aborted && (await tracker?.before(name,args,tools.outsideWorkspace) ||
+      (mistaken ? "Skipped the entire command before execution. Run checks separately. Call git_status and git_diff as tools, or use git with a space in shell." : undefined))
     const executed = !!tool && !signal.aborted && !blocked
     const group = lane + ":" + name
     if (executed) {
@@ -140,8 +170,10 @@ export async function schedule(calls: ToolCall[], tools: Registry, signal: Abort
     let skipped = false, interrupted = false
     let refused = false, missingRunner = false
     let command: CommandState | undefined
+    let exitCode:number|undefined, exitSignal:NodeJS.Signals|undefined, testFailure=false
     let readIdentity: string | undefined
     let coverage:Coverage|undefined
+    let appliedPatch:PatchTarget[]|undefined
     const matches:SearchLine[]=[]
     let raw: string
     try {
@@ -151,6 +183,11 @@ export async function schedule(calls: ToolCall[], tools: Registry, signal: Abort
       const tokens=allowance-(notice ? estimate(notice) : 0)
       raw = await tool.run(args, signal, state => { command = state }, id => { readIdentity = id },
         {tokens,observe:value=>{observation=value},
+          ...(name==="apply_patch" ? {appliedPatch:(targets:PatchTarget[])=>{appliedPatch=targets}} : {}),
+          ...(name==="shell" ? {
+            exited:(code:number|null,sig:NodeJS.Signals|null)=>{exitCode=code??undefined; exitSignal=sig??undefined},
+            testFailure:()=>{testFailure=true}
+          } : {}),
           ...(name==="grep" && visibleReads ? {match:(line:SearchLine)=>matches.push(line)} : {}),
           ...(name==="read_file" ? {pendingReads,visibleReads,cover:(read:Coverage)=>{coverage=read}} : {})})
       if (notice) raw=notice+raw
@@ -159,10 +196,9 @@ export async function schedule(calls: ToolCall[], tools: Registry, signal: Abort
       if (e instanceof UnconfirmedBuild && !observation) observation={status:"unverified",summary:e.conflict.name+" 日志有错误，退出码不能确认成功。"+clip(e.conflict.detail,360)}
       if (name==="shell" && e instanceof Error && !(e instanceof ApprovalDenied) && !observation) {
         const command=(args as {command?:string})?.command
-        const exit=/^Exit ([12])\n/.exec(e.message)
-        if (exit && !(args as {verification?:boolean})?.verification && typeof command==="string") {
-          const status="exit "+exit[1]
-          if (lookupMiss(command,status,e.message.slice(exit[0].length)))
+        if ((exitCode===1 || exitCode===2) && !(args as {verification?:boolean})?.verification && typeof command==="string") {
+          const status="exit "+exitCode
+          if (lookupMiss(command,status,e.message.replace(/^Exit [12]\n/,"")))
             observation={status:"observed",summary:"未找到候选文件或命令，未作为验收结果"}
           else if (searchMiss(command,status))
             observation={status:"observed",summary:"搜索无匹配，未作为构建失败"}
@@ -192,12 +228,16 @@ export async function schedule(calls: ToolCall[], tools: Registry, signal: Abort
     const captured = clip(raw, captureLimit)
     // 只缩短可取回的普通源码转储。失败、验证、后台命令和复合命令保留原预算。
     const shell=args as {command?:string;verification?:boolean;background?:boolean}|null
-    const dump=name==="shell" && tools.outputs && ok && !observation && !command &&
-      !shell?.verification && !shell?.background && typeof shell?.command==="string" &&
-      /^(?:cat|head|tail|rg|grep|sed -n)\s/.test(shell.command) && !/[;&|`$<>\n]/.test(shell.command)
-    const output = renderOutput(name, captured, dump ? Math.min(1600,allowance) : allowance, tools.outputs, { owner })
+    const plain=name==="shell" && tools.outputs && ok && !observation && !command &&
+      !shell?.verification && !shell?.background && typeof shell?.command==="string" ? shell.command : undefined
+    const source=plain && sourceRead(plain)
+    const compact=source && visibleReads && tools.outputs ? reuseNumbered(captured,source,visibleReads.numbered,tools.outputs,owner) : undefined
+    const dump=plain && (source ||
+      /^(?:cat|head|tail|rg|grep|sed -n)\s/.test(plain) && !/[;&|`$<>\n]/.test(plain))
+    const output = renderOutput(name, compact?.body ?? captured, dump ? Math.min(1600,allowance) : allowance, tools.outputs, { owner,retained:compact?.id })
     const result = { callId, name, requestedName, observation, args, ok, output, missingRunner, refused, skipped, interrupted, command, readIdentity,
-      failedTests:name==="shell" && !ok && failedTests(raw),
+      appliedPatch,exitCode,exitSignal,failedTests:name==="shell" && !ok && (testFailure || failedTests(raw)),
+      testRun:typeof commandText==="string" && !interrupted ? testRun(commandText,exitCode,raw) : undefined,
       matches:ok && output===raw && matches.length ? matches : undefined,
       coverage:ok && output===raw ? coverage : undefined }
     results.set(call, result)
@@ -206,7 +246,7 @@ export async function schedule(calls: ToolCall[], tools: Registry, signal: Abort
       active--
       running.set(group,running.get(group)!-1)
     }
-    emit?.({ type: "tool", callId, name, ok, output, ...(observation && {observation}), refused, skipped, cancelled: signal.aborted && !ok && !skipped,
+    emit?.({ type: "tool", callId, name, ok, output, exitCode, exitSignal, ...(observation && {observation}), refused, skipped, cancelled: signal.aborted && !ok && !skipped,
       rawChars: executed ? raw.length : undefined, truncated: raw !== output,
       captureClipped: captured !== raw, outputClipped: captured !== output,
       rawTokens: executed ? estimate(raw) : undefined, sentTokens: estimate(output) })

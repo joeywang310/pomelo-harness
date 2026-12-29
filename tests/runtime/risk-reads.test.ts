@@ -25,6 +25,7 @@ test("ranges sort, merge and preserve line numbers, caps and continuation",()=>{
   expect(sections(text,{ranges:[{start:1,end:300},{start:380,end:600}]},"v").output).toContain("offset=580 total=600 snapshot=v")
   const clipped=sections(text,{ranges},"v",62)
   expect(clipped.output).toContain("offset=8")
+  expect(clipped.output).toContain('next ranges only: [{"start":8,"end":9}]')
   expect(clipped.lines).toEqual([{start:1,end:4}])
   expect(()=>sections(text,{ranges,offset:1},"v")).toThrow("alone")
   expect(()=>sections(text,{ranges:[{start:3,end:2}]},"v")).toThrow("end")
@@ -97,6 +98,15 @@ test("build authorization and gradual configuration rollout are not access contr
   risk.observe([change],["调整授权策略，数据库迁移"])
   expect(risk.reasons).toContain("权限与身份")
   expect(risk.reasons).toContain("持久化与迁移")
+})
+
+test("多输入变更提示检查类型分支和输入顺序，测试命令选项不引出无关的缓存检查",()=>{
+  const risk=new ChangeRisk()
+  const change={name:"edit_file",args:{path:"input.py",old_string:"foo",new_string:"bar"},ok:true,callId:"id",output:"Updated"}
+  expect(risk.observe([change],["Run pytest -p no:cacheprovider"])).toBeUndefined()
+  expect(risk.observe([change],["Support multiple input types."])).toContain("reversed order")
+  expect(risk.reasons).toBe("多输入与兼容性")
+  expect(risk.observe([change],["支持多个字段"])).toBeUndefined()
 })
 
 test("old configs drop only step and review controls on load",()=>{

@@ -10,7 +10,8 @@ import "./context.css"
 
 const categories = [
   ["system","System Prompt","#6189cd"], ["tools","工具定义","#9b82cf"], ["user","用户消息","#d99b40"],
-  ["history","历史对话","#46a38c"], ["results","工具返回结果","#ec7851"], ["summary","历史摘要","#688998"]
+  ["history","历史对话","#46a38c"], ["results","工具返回结果","#ec7851"], ["summary","历史摘要","#688998"],
+  ["replayedReasoning","回传推理","#be7997"]
 ] as const
 const number = (n: number) => n.toLocaleString("en-US")
 const fraction = (n: number, total: number) => total ? n / total : 0
@@ -27,19 +28,20 @@ function Breakdown({ row }: { row: Round }) {
   const write = row.usage?.fields?.cacheWrite ? row.usage.cacheWrite : undefined
   // 累计取整，保证各项之和与上报输入一致。
   let sum = 0
-  const parts = categories.filter(([key])=>key!=="summary" || c.summary).map(([key,label,color]) => {
+  const parts = categories.filter(([key])=>(key!=="summary" && key!=="replayedReasoning") || c[key]).map(([key,label,color]) => {
     const start = Math.round(total * fraction(sum,local))
     sum += c[key] ?? 0
-    return { label, color, value:Math.round(total * fraction(sum,local))-start, width:pct(c[key] ?? 0,local) }
+    return { key, label, color, value:Math.round(total * fraction(sum,local))-start, width:pct(c[key] ?? 0,local) }
   })
-  const rankSize = (tokens: number) => number(Math.round(parts[4].value * fraction(tokens,c.results)))
+  const rankSize = (tokens: number) => number(Math.round(parts.find(p=>p.key==="results")!.value * fraction(tokens,c.results)))
   return <>
     <div className="ctx-line"><b>输入构成</b><span>{c.reported == null ? "估算" : "上报"} {number(total)} Token</span></div>
-    <div className="ctx-strip">{parts.map(({ label,color },i)=>
-      <i key={label} style={{background:color,flex: c[categories[i][0]]}}/>)}</div>
+    <div className="ctx-strip">{parts.map(({ key,label,color })=>
+      <i key={label} style={{background:color,flex: c[key]}}/>)}</div>
     {parts.map(({ label,color,value,width })=><div className="ctx-part" key={label}>
       <i style={{background:color}}/>{label}<span>{number(value)}</span><small>{width}</small>
     </div>)}
+    {c.resultGroups && <p>工具结果中，文件与检索 {rankSize(c.resultGroups.reads)}，命令与测试 {rankSize(c.resultGroups.commands)}，其他 {rankSize(c.resultGroups.other)} Token。</p>}
     <p>分项按本地估算占比分摊。历史含往轮问答及本任务的模型回复，用户消息含本任务的运行提示。</p>
     <div className="ctx-line ctx-cache"><b>缓存命中</b>
       <span>{read == null ? "未上报" : number(read) + " Token" + (total ? " · "+pct(read,total) : "")}

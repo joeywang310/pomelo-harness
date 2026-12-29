@@ -182,10 +182,11 @@ export class InvalidStop extends Error {
 
 /** 创建模型调用函数时生成一次工具描述，之后每次调用只完成一轮 HTTP 请求。 */
 export function chatModel(base: string, model: string, key: string, tools: Map<string, Tool>, http?: Http): Model {
-  const definitions = Array.from(tools, ([name, tool]) => ({
-    type: "function",
-    function: { name, description: tool.description, parameters: z.toJSONSchema(tool.input) }
-  }))
+  const definitions = Array.from(tools, ([name, tool]) => {
+    // 省去每个工具重复的方言 URL，保留参数约束与运行时校验。
+    const { $schema, ...parameters } = z.toJSONSchema(tool.input)
+    return { type: "function", function: { name, description: tool.description, parameters } }
+  })
 
   const url = base.replace(/\/+$/, "") + "/chat/completions"
   const response = z.object({ choices: z.array(z.object({ finish_reason: z.string(), message: assistant })).min(1) })

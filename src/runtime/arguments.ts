@@ -4,6 +4,10 @@ export function normalizeArguments(name:string,input:unknown) {
   if (!input || typeof input!=="object" || Array.isArray(input)) return input
   const args=input as Record<string,unknown>
   if (name==="read_file") {
+    if ("offset" in args && "end" in args && !["start","limit","ranges","column"].some(k=>k in args)) {
+      const {offset,end,...rest}=args
+      return {...rest,ranges:[{start:offset,end}]}
+    }
     if ("start" in args && "end" in args && !("ranges" in args)) {
       const {start,end,...rest}=args
       return {...rest,ranges:[{start,end}]}

@@ -176,7 +176,7 @@ export class ContextRun {
 
   async request(turn: Turn) {
     const { policy, signal, options } = this
-    let cleaned = false, recovered = false, attempts = 0, summarized = false, repairedStop = false
+    let cleaned = false, recovered = false, attempts = 0, summarized = false, repairs = 0
     while (true) {
       signal.throwIfAborted()
       this.collect?.()
@@ -238,13 +238,16 @@ export class ContextRun {
         return reply
       } catch (error) {
         signal.throwIfAborted()
-        // 网关可能在两个已成功的批次之间分别返回空答复。同一次请求只修复一次，
-        // 每个任务最多修复三次。只重发模型请求，绝不回放之前的工具。
-        if (error instanceof InvalidStop && !repairedStop && this.stopRepairs < 3) {
+        // 已有工具回执时，连续两次空答复可能让完成的改动无法交付。只重发模型请求，
+        // 没有工具回执时仍只修复一次，整个任务共用原有的三次额度和用户预算。
+        if (error instanceof InvalidStop && repairs < (messages.at(-1)?.role==="tool"?2:1) && this.stopRepairs < 3) {
           startStep()
-          repairedStop = true
+          repairs++
           this.stopRepairs++
-          this.reminder = [this.reminder, "Your last response ended without a usable answer. No calls from that response ran. Continue from recorded tool results, without repeating completed actions. Send a nonempty answer or a properly terminated tool batch."].filter(Boolean).join(" ")
+          const hint=repairs===1
+            ? "Your last response ended without a usable answer. No calls from that response ran. Continue from recorded tool results, without repeating completed actions. Send a nonempty answer or a properly terminated tool batch."
+            : "Two consecutive responses were discarded. If the work is complete, deliver the answer as plain text with the actual checks. Otherwise request only the next necessary tools."
+          this.reminder = [this.reminder,hint].filter(Boolean).join(" ")
           options.emit?.({ type:"notice", text:"模型结束标记异常，已丢弃无效回复，使用剩余预算重新请求一次。" })
           continue
         }
